@@ -1,0 +1,64 @@
+HyperXMPlayer historical source notices
+================================================
+
+The XM parsing, replayer, mixing, per-channel scope model, tracker-style
+text rendering, palette concepts, and embedded bitmap font used or adapted
+by HyperXMPlayer come only from the local source material at:
+
+    https://github.com/8bitbubsy/ft2-clone
+
+The player code in that directory is the FastTracker II clone by Olav
+Sorensen and is licensed under the BSD 3-Clause License:
+
+Copyright (c) 2016-2026, Olav Sorensen
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+The embedded font table is font1BMP from:
+
+    https://github.com/8bitbubsy/ft2-clone/src/gfxdata/ft2_bmp_fonts.c
+
+It is based on graphics by Magnus "Vogue" Hogdahl and is used under CC
+BY-NC-SA 4.0. HyperXMPlayer adapts only its runtime decoding and scalable
+placement; the bitmap glyph material is unchanged. The complete supplied
+license text and attribution are preserved at:
+
+    https://github.com/8bitbubsy/ft2-clone/src/gfxdata/bmp/LICENSE.txt
+
+The supplied icon is used as required by the project policy. Its original
+notice is at:
+
+    https://github.com/8bitbubsy/ft2-clone/src/gfxdata/icon/LICENSE.txt
+
+The complete upstream notices remain preserved in:
+
+    FT2-Clone-Sources\LICENSE
+    FT2-Clone-Sources\LICENSES.txt
+    FT2-Clone-Sources\src\LICENSE.txt
+    FT2-Clone-Sources\src\gfxdata\bmp\LICENSE.txt
+    FT2-Clone-Sources\src\gfxdata\icon\LICENSE.txt
