@@ -9,6 +9,10 @@
   competitions at demoparties, where organizers, judges, musicians, and audiences benefit from seeing the structure of each
   entry while it plays.
 
+<img width="1920" height="1080" alt="2026-08-07 17_25_33" src="https://github.com/user-attachments/assets/a0a2b5d4-9f9c-4fd8-8fb9-401a225a6ee7" />
+<img width="1920" height="1080" alt="2026-08-07 17_25_16" src="https://github.com/user-attachments/assets/839eaddb-45d6-42c1-bf93-5e65e470dcf0" />
+<img width="1920" height="1080" alt="2026-08-07 17_24_39" src="https://github.com/user-attachments/assets/ebf6e0cd-d2c5-49d4-939b-4606527d2a57" />
+
   ## Demoparty and competition use
 
   HyperXMPlayer provides a clear fullscreen presentation suitable for projection or capture during an XM competition.
