@@ -62,3 +62,26 @@ The complete upstream notices remain preserved in:
     FT2-Clone-Sources\src\LICENSE.txt
     FT2-Clone-Sources\src\gfxdata\bmp\LICENSE.txt
     FT2-Clone-Sources\src\gfxdata\icon\LICENSE.txt
+
+FFmpeg
+================================================
+
+HyperXMPlayer uses the FFmpeg command-line executable as a separate process
+for MP4 exports. The bundled binary is the unmodified Windows x64 static
+FFmpeg 9.1 Essentials build from Gyan Doshi. The build includes libx264 and
+is licensed under GPLv3. The license text is in FFmpeg-LICENSE.txt.
+
+FFmpeg project
+    https://ffmpeg.org/
+Binary release
+    https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+Corresponding FFmpeg source
+    https://github.com/FFmpeg/FFmpeg/tree/74e4393595
+Build configuration and bundled library list
+    https://www.gyan.dev/ffmpeg/builds/#libraries
+    Run ffmpeg.exe -buildconf to show the configuration used by this binary.
+libx264 source (revision 0480cb0)
+    https://github.com/mirror/x264/tree/0480cb0
+
+SHA-256 of ffmpeg.exe
+    ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07

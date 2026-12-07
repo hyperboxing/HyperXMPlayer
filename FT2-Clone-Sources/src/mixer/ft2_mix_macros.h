@@ -2,13 +2,15 @@
 
 #ifdef HYPERXMPLAYER_STANDALONE
 #include "../../../hx_ft2_adapter.h"
+#define MIXER_AUDIO (HX_FT2.audio)
 #else
 #include "../ft2_audio.h"
+#define MIXER_AUDIO audio
 #endif
 
-/* ----------------------------------------------------------------------- */
-/*                          GENERAL MIXER MACROS                           */
-/* ----------------------------------------------------------------------- */
+
+
+
 
 #define GET_VOL \
 	const float fVolumeL = v->fCurrVolumeL; \
@@ -24,15 +26,15 @@
 
 #define GET_MIXER_VARS \
 	const uint64_t delta = v->delta; \
-	fMixBufferL = audio.fMixBufferL + bufferPos; \
-	fMixBufferR = audio.fMixBufferR + bufferPos; \
+	fMixBufferL = MIXER_AUDIO.fMixBufferL + bufferPos; \
+	fMixBufferR = MIXER_AUDIO.fMixBufferR + bufferPos; \
 	position = v->position; \
 	positionFrac = v->positionFrac;
 
 #define GET_MIXER_VARS_RAMP \
 	const uint64_t delta = v->delta; \
-	fMixBufferL = audio.fMixBufferL + bufferPos; \
-	fMixBufferR = audio.fMixBufferR + bufferPos; \
+	fMixBufferL = MIXER_AUDIO.fMixBufferL + bufferPos; \
+	fMixBufferR = MIXER_AUDIO.fMixBufferR + bufferPos; \
 	fVolumeLDelta = v->fVolumeLDelta; \
 	fVolumeRDelta = v->fVolumeRDelta; \
 	position = v->position; \
@@ -81,16 +83,16 @@
 	fVolumeL += fVolumeLDelta; \
 	fVolumeR += fVolumeRDelta;
 
-/* It may look like we are potentially going out of bounds while looking up the sample points,
-** but the sample data is actually padded on both the left (negative) and right side, where correct tap
-** samples are stored according to loop mode (or no loop).
-**
-** There is also a second special case for the left edge (negative taps) after the sample has looped once.
-*/
 
-/* ----------------------------------------------------------------------- */
-/*                            NO INTERPOLATION                             */
-/* ----------------------------------------------------------------------- */
+
+
+
+
+
+
+
+
+
 
 #define RENDER_8BIT_SMP \
 	fSample = *smpPtr * (1.0f / 128.0f); \
@@ -103,19 +105,19 @@
 	*fMixBufferR++ += fSample * fVolumeR;
 
 
-/* ----------------------------------------------------------------------- */
-/*                          LINEAR INTERPOLATION                           */
-/* ----------------------------------------------------------------------- */
+
+
+
 
 #define LINEAR_INTERPOLATION8(s, f) \
 { \
-	const int16_t frac = (int16_t)((uint32_t)(f) >> (MIXER_FRAC_BITS-15)); /* 0..32767 */ \
+	const int16_t frac = (int16_t)((uint32_t)(f) >> (MIXER_FRAC_BITS-15));  \
 	fSample = ((s[0] << 8) + ((((s[1] - s[0]) << 8) * frac) >> 15)) * (1.0f / 32768.0f); \
 }
 
 #define LINEAR_INTERPOLATION16(s, f) \
 { \
-	const int16_t frac = (int16_t)((uint32_t)(f) >> (MIXER_FRAC_BITS-15)); /* 0..32767 */ \
+	const int16_t frac = (int16_t)((uint32_t)(f) >> (MIXER_FRAC_BITS-15));  \
 	fSample = (s[0] + (((s[1] - s[0]) * frac) >> 15)) * (1.0f / 32768.0f); \
 }
 
@@ -130,14 +132,14 @@
 	*fMixBufferR++ += fSample * fVolumeR;
 
 
-/* ----------------------------------------------------------------------- */
-/*                       CUBIC SPLINE INTERPOLATION                        */
-/* ----------------------------------------------------------------------- */
 
-// Catmull-Rom algorithm (with unity gain)
+
+
+
+
 #define CUBIC_SPLINE_INTERPOLATION(s, f, scale) \
 { \
-	const int32_t frac31 = (uint32_t)f >> 1; /* reduce from uint32_t to int32_t for fast SIMD usage */ \
+	const int32_t frac31 = (uint32_t)f >> 1;  \
 	const float x = (float)frac31 * (1.0f / ((float)INT32_MAX+1.0f)); \
 	\
 	const float s1 = s[-1]; \
@@ -164,9 +166,9 @@
 	*fMixBufferR++ += fSample * fVolumeR;
 
 
-/* Special left-edge case mixers to get proper tap data after one loop cycle.
-** These are only used on looped samples.
-*/
+
+
+
 
 #define RENDER_8BIT_SMP_CINTRP_TAP_FIX  \
 	smpTapPtr = (smpPtr <= leftEdgePtr) ? (int8_t *)&v->leftEdgeTaps8[(int32_t)(smpPtr-loopStartPtr)] : (int8_t *)smpPtr; \
@@ -181,9 +183,9 @@
 	*fMixBufferR++ += fSample * fVolumeR;
 
 
-/* ----------------------------------------------------------------------- */
-/*                       WINDOWED-SINC INTERPOLATION                       */
-/* ----------------------------------------------------------------------- */
+
+
+
 
 #define WINDOWED_SINC8_INTERPOLATION(s, f, scale) \
 { \
@@ -191,20 +193,20 @@
 	const uint32_t lutPhase = frac32 >> INTRP_PHASE_SHIFT; \
 	const float fIntrpFrac = (int32_t)(frac32 & INTRP_PHASE_MASK) * (1.0f / INTRP_PHASE_SCALE); \
 	\
-	/* it may look like we go out of bounds for fSinc_2, but we have an extra phase after LUT */ \
+	\
 	const float *fSinc_1 = v->fSincLUT + ( lutPhase    << SINC8_TAPS_BITS); \
 	const float *fSinc_2 = v->fSincLUT + ((lutPhase+1) << SINC8_TAPS_BITS); \
 	\
 	float fSum = 0.0f; \
 	\
-	/* I hope your compiler vectorizes this well ;) */ \
+	\
 	for (int32_t j = 0; j < SINC8_TAPS; j++) \
 	{ \
-		/* do linear interpolation between phases */ \
+		\
 		const float y1 = fSinc_1[j]; \
 		const float y2 = fSinc_2[j]; \
 		\
-		/* out of bounds for s[] is safe here and returns the correct samples */ \
+		\
 		fSum += s[j-((SINC8_TAPS/2)-1)] * (y1 + ((y2 - y1) * fIntrpFrac)); \
 	} \
 	\
@@ -217,20 +219,20 @@
 	const uint32_t lutPhase = frac32 >> INTRP_PHASE_SHIFT; \
 	const float fIntrpFrac = (int32_t)(frac32 & INTRP_PHASE_MASK) * (1.0f / INTRP_PHASE_SCALE); \
 	\
-	/* it may look like we go out of bounds for fSinc_2, but we have an extra phase after LUT */ \
+	\
 	const float *fSinc_1 = v->fSincLUT + ( lutPhase    << SINC16_TAPS_BITS); \
 	const float *fSinc_2 = v->fSincLUT + ((lutPhase+1) << SINC16_TAPS_BITS); \
 	\
 	float fSum = 0.0f; \
 	\
-	/* I hope your compiler vectorizes this well ;) */ \
+	\
 	for (int32_t j = 0; j < SINC16_TAPS; j++) \
 	{ \
-		/* do linear interpolation between phases */ \
+		\
 		const float y1 = fSinc_1[j]; \
 		const float y2 = fSinc_2[j]; \
 		\
-		/* out of bounds for s[] is safe here and returns the correct samples */ \
+		\
 		fSum += s[j-((SINC16_TAPS/2)-1)] * (y1 + ((y2 - y1) * fIntrpFrac)); \
 	} \
 	\
@@ -257,9 +259,9 @@
 	*fMixBufferL++ += fSample * fVolumeL; \
 	*fMixBufferR++ += fSample * fVolumeR;
 
-/* Special left-edge case mixers to get proper tap data after one loop cycle.
-** These are only used on looped samples.
-*/
+
+
+
 
 #define RENDER_8BIT_SMP_S8INTRP_TAP_FIX  \
 	smpTapPtr = (smpPtr <= leftEdgePtr) ? (int8_t *)&v->leftEdgeTaps8[(int32_t)(smpPtr-loopStartPtr)] : (int8_t *)smpPtr; \
@@ -286,9 +288,9 @@
 	*fMixBufferR++ += fSample * fVolumeR;
 
 
-/* ----------------------------------------------------------------------- */
-/*                      SAMPLES-TO-MIX LIMITING MACROS                     */
-/* ----------------------------------------------------------------------- */
+
+
+
 
 #define LIMIT_MIX_NUM \
 	samplesToMix = INT32_MAX; \
@@ -325,7 +327,7 @@
 		fVolumeLDelta = fVolumeRDelta = 0.0f; \
 		if (v->isFadeOutVoice) \
 		{ \
-			v->active = false; /* volume ramp fadeout-voice is done, shut it down */ \
+			v->active = false;  \
 			return; \
 		} \
 	} \

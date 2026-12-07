@@ -6,11 +6,11 @@
 #include <wchar.h>
 #endif
 
-// unicode stuff for different platforms
+
 
 #ifdef _WIN32
 
-// Windows
+
 typedef wchar_t UNICHAR;
 #define UNICHAR_STRCPY(a, b) wcscpy(a, b)
 #define UNICHAR_STRNCPY(a, b, c) wcsncpy(a, b, c)
@@ -26,7 +26,7 @@ typedef wchar_t UNICHAR;
 #define UNICHAR_STRLEN(a) wcslen(a)
 #else
 
-// other OSes
+
 typedef char UNICHAR;
 #define UNICHAR_STRCPY(a, b) strcpy(a, b)
 #define UNICHAR_STRNCPY(a, b, c) strncpy(a, b, c)

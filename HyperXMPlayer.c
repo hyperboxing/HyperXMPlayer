@@ -1,8 +1,8 @@
-/*
-* Tracker font decoder and fixed-glyph renderer adapted from FT2 clone:
-* https://github.com/8bitbubsy/ft2-clone (BSD 3-Clause).
-* See THIRD_PARTY_NOTICES.txt.
-*/
+
+
+
+
+
 
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -159,6 +159,16 @@ void hx_player_shutdown(void);
 bool hx_player_load(const wchar_t *path, wchar_t *error_text, size_t error_count);
 const HxModule *hx_player_module(void);
 void hx_player_get_snapshot(HxPlaybackSnapshot *snapshot);
+bool hx_player_export(const wchar_t *path, wchar_t *error_text, size_t error_count);
+bool hx_player_export_busy(void);
+void hx_player_export_finish(void);
+
+enum {
+HX_EXPORT_INACTIVE = -3,
+HX_EXPORT_PREPARING = -2,
+HX_EXPORT_FINALIZING = -1
+};
+static int hx_player_export_progress(void);
 
 void hx_player_play(void);
 void hx_player_pause_toggle(void);
@@ -207,6 +217,7 @@ void hx_visualizers_sample_label(char *text, size_t count);
 #define APP_CLASS_NAME L"HyperXMPlayerWindow"
 #define APP_TITLE L"HyperXMPlayer"
 #define WM_AUDIO_UPDATE (WM_APP + 1)
+#define WM_EXPORT_FINISHED (WM_APP + 2)
 #define FONT_WIDTH 1024
 #define FONT_HEIGHT 10
 #define GLYPH_WIDTH 8
@@ -214,6 +225,7 @@ void hx_visualizers_sample_label(char *text, size_t count);
 #define HX_DISPLAY_NOTE_OFF 97u
 #define HX_BORDERLESS_WIDTH 1920
 #define HX_BORDERLESS_HEIGHT 1080
+#define HX_EXPORT_FPS 30u
 #define HX_BORDERLESS_STYLE (WS_POPUP | WS_CLIPCHILDREN)
 #define TOP_SAMPLE_LEFT_INSET 2
 #define HX_WINDOWED_STYLE (WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN)
@@ -286,6 +298,7 @@ RECT volume_slider;
 RECT volume_boost_slider;
 SliderDrag slider_drag;
 RECT quit_button;
+RECT export_button;
 RECT panel_scrollbar_track;
 RECT panel_scrollbar_thumb;
 ChannelLayout layout;
@@ -303,7 +316,15 @@ wchar_t pending_path[MAX_PATH];
 bool player_started;
 } AppState;
 
-static AppState app;
+static AppState live_app;
+static _Thread_local AppState *render_app;
+#define app (*(render_app != NULL ? render_app : &live_app))
+
+typedef struct HxExportDisplay HxExportDisplay;
+static HxExportDisplay *create_export_display(void);
+static const uint32_t *render_export_display(HxExportDisplay *display,
+const HxModule *module, const HxPlaybackSnapshot *snapshot, uint64_t frame_number);
+static void destroy_export_display(HxExportDisplay *display);
 
 static const uint32_t HX_COLOR_BACKGROUND = 0x00070B12;
 static const uint32_t COLOR_PANEL = 0x000D1420;
@@ -1081,7 +1102,7 @@ return rects;
 }
 
 static void draw_top_visualizers(const HxModule *module,
-const HxPlaybackSnapshot *snapshot, int content_width)
+const HxPlaybackSnapshot *snapshot, int content_width, ULONGLONG now)
 {
 HxVisualizerRects rects = calculate_top_visualizer_rects(content_width);
 const RECT *panels[4] = {
@@ -1097,7 +1118,7 @@ fill_rect(panels[i]->left, panels[i]->top, width, height,
 HX_COLOR_BACKGROUND);
 }
 hx_visualizers_draw(app.back.pixels, app.back.width, app.back.height,
-module, snapshot, &rects, GetTickCount64(), HX_COLOR_BACKGROUND,
+module, snapshot, &rects, now, HX_COLOR_BACKGROUND,
 COLOR_ACTIVE, COLOR_DIM);
 hx_visualizers_draw_starfield_background(app.back.pixels, app.back.width,
 app.back.height, &rects.background, COLOR_DIM);
@@ -1774,7 +1795,7 @@ app.layout.panel_x + app.layout.panel_width - scale_px(14));
 }
 
 static void draw_instrument_panel(const HxModule *module,
-const HxPlaybackSnapshot *snapshot)
+const HxPlaybackSnapshot *snapshot, ULONGLONG now)
 {
 int x = app.layout.panel_x;
 int width = app.layout.panel_width;
@@ -1785,7 +1806,6 @@ int y = content_top;
 int logical_line = 0;
 int text_scale = app.dpi >= 168 ? 2 : 1;
 int line_height = FONT_HEIGHT * text_scale + scale_px(3);
-ULONGLONG now = GetTickCount64();
 unsigned i;
 SetRectEmpty(&app.panel_scrollbar_track);
 SetRectEmpty(&app.panel_scrollbar_thumb);
@@ -1856,20 +1876,84 @@ COLOR_SAMPLE_SCROLL);
 }
 }
 
+static void draw_export_button(bool enabled)
+{
+static const char label[] = "MP4 Export";
+RECT *button = &app.export_button;
+int label_width = text_pixel_width(label, 1);
+int width = label_width + scale_px(12);
+int height = scale_px(16);
+button->right = app.quit_button.left - scale_px(4);
+button->left = button->right - width;
+button->top = app.quit_button.top;
+button->bottom = button->top + height;
+fill_rect(button->left, button->top, width, height, COLOR_PANEL_ALT);
+draw_frame(button->left, button->top, width, height,
+enabled ? COLOR_ACTIVE : COLOR_BORDER);
+draw_text(button->left + (width - label_width) / 2,
+button->top + (height - FONT_HEIGHT) / 2, 1, label,
+enabled ? COLOR_TEXT : COLOR_DIM);
+}
+
+static void draw_export_progress(int progress, ULONGLONG now)
+{
+char label[32];
+int width = clamp_i(scale_px(720), 0, app.back.width * 3 / 4);
+int height = clamp_i(scale_px(56), 0, app.back.height / 5);
+int left = (app.back.width - width) / 2;
+int top = (app.back.height - height) / 2;
+int text_scale;
+int text_x;
+if (width <= 2 || height < FONT_HEIGHT + 4)
+return;
+text_scale = clamp_i(scale_px(2), 1, height / (FONT_HEIGHT + 4));
+
+fill_rect(left, top, width, height, HX_COLOR_BACKGROUND);
+if (progress == HX_EXPORT_PREPARING) {
+int segment = (width - 2) / 4;
+int position = (int)((now % 2000u) * (unsigned)(width + segment) / 2000u) - segment;
+int start = clamp_i(position, 0, width - 2);
+int end = clamp_i(position + segment, 0, width - 2);
+fill_rect(left + 1 + start, top + 1, end - start, height - 2, COLOR_CURRENT);
+(void)snprintf(label, sizeof(label), "Preparing MP4");
+} else if (progress == HX_EXPORT_FINALIZING) {
+fill_rect(left + 1, top + 1, width - 2, height - 2, COLOR_CURRENT);
+(void)snprintf(label, sizeof(label), "Finishing MP4");
+} else {
+fill_rect(left + 1, top + 1, (width - 2) * progress / 100, height - 2, COLOR_CURRENT);
+(void)snprintf(label, sizeof(label), "Exporting MP4 %d%%", progress);
+}
+draw_frame(left, top, width, height, COLOR_ACTIVE);
+text_x = left + clamp_i((width - text_pixel_width(label, text_scale)) / 2, 1, width);
+draw_text_clipped(text_x, top + (height - FONT_HEIGHT * text_scale) / 2,
+text_scale, label, COLOR_TEXT, left + width - 1);
+}
+
+static void render_player_display(const HxModule *module,
+const HxPlaybackSnapshot *snapshot, ULONGLONG now, bool export_enabled)
+{
+fill_rect(0, 0, app.back.width, app.back.height, HX_COLOR_BACKGROUND);
+app.layout = calculate_layout(app.back.width, app.back.height,
+module == NULL ? 0u : module->channel_count);
+draw_top(module, snapshot, app.layout.panel_x);
+draw_top_visualizers(module, snapshot, app.layout.panel_x, now);
+draw_pattern_groups(module, snapshot);
+draw_instrument_panel(module, snapshot, now);
+draw_logo();
+draw_quit_button();
+draw_export_button(export_enabled);
+}
+
 static void render_frame(void)
 {
 HxPlaybackSnapshot snapshot;
 const HxModule *module = hx_player_module();
+ULONGLONG now = GetTickCount64();
+int progress = hx_player_export_progress();
 hx_player_get_snapshot(&snapshot);
-fill_rect(0, 0, app.back.width, app.back.height, HX_COLOR_BACKGROUND);
-app.layout = calculate_layout(app.back.width, app.back.height,
-module == NULL ? 0u : module->channel_count);
-draw_top(module, &snapshot, app.layout.panel_x);
-draw_top_visualizers(module, &snapshot, app.layout.panel_x);
-draw_pattern_groups(module, &snapshot);
-draw_instrument_panel(module, &snapshot);
-draw_logo();
-draw_quit_button();
+render_player_display(module, &snapshot, now, module != NULL && progress == HX_EXPORT_INACTIVE);
+if (progress != HX_EXPORT_INACTIVE)
+draw_export_progress(progress, now);
 }
 
 static void update_window_title(void)
@@ -1924,6 +2008,55 @@ OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
 dialog.lpstrDefExt = L"xm";
 if (GetOpenFileNameW(&dialog))
 (void)load_xm_file(path);
+}
+
+static void open_export_dialog(void)
+{
+static const wchar_t filter[] = L"MP4 video (*.mp4)\0*.mp4\0\0";
+static const wchar_t extension[] = L".mp4";
+const HxModule *module = hx_player_module();
+OPENFILENAMEW dialog = {0};
+wchar_t path[MAX_PATH];
+wchar_t error[512];
+wchar_t *suffix;
+size_t length;
+if (module == NULL || hx_player_export_busy())
+return;
+wcsncpy(path, module->file_name, MAX_PATH - 1);
+path[MAX_PATH - 1] = L'\0';
+suffix = wcsrchr(path, L'.');
+length = suffix != NULL ? (size_t)(suffix - path) : wcslen(path);
+if (length > MAX_PATH - 5)
+length = MAX_PATH - 5;
+memcpy(path + length, extension, sizeof(extension));
+
+dialog.lStructSize = sizeof(dialog);
+dialog.hwndOwner = app.window;
+dialog.lpstrFilter = filter;
+dialog.lpstrFile = path;
+dialog.nMaxFile = MAX_PATH;
+dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+OFN_HIDEREADONLY;
+dialog.lpstrDefExt = L"mp4";
+if (!GetSaveFileNameW(&dialog))
+return;
+suffix = wcsrchr(path + dialog.nFileOffset, L'.');
+if (suffix == NULL || _wcsicmp(suffix, extension) != 0) {
+length = wcslen(path);
+if (length > MAX_PATH - 5) {
+MessageBoxW(app.window, L"The file name is too long to add the .mp4 extension.",
+L"MP4 Export", MB_OK | MB_ICONERROR);
+return;
+}
+memcpy(path + length, extension, sizeof(extension));
+if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES &&
+MessageBoxW(app.window, L"The .mp4 file already exists. Replace it?",
+L"MP4 Export", MB_YESNO | MB_ICONQUESTION) != IDYES)
+return;
+}
+if (!hx_player_export(path, error, sizeof(error) / sizeof(error[0])))
+MessageBoxW(app.window, error, L"MP4 Export", MB_OK | MB_ICONERROR);
+InvalidateRect(app.window, NULL, FALSE);
 }
 
 static bool get_monitor_details(HMONITOR monitor_handle, MONITORINFO *monitor)
@@ -2259,6 +2392,10 @@ if (point_in_rect(&app.quit_button, x, y)) {
 DestroyWindow(app.window);
 return;
 }
+if (point_in_rect(&app.export_button, x, y)) {
+open_export_dialog();
+return;
+}
 if (logo_at_point(x, y)) {
 open_logo_url();
 return;
@@ -2483,6 +2620,10 @@ if (DragQueryFileW(drop, 0, path, MAX_PATH) != 0)
 DragFinish(drop);
 return 0;
 }
+case WM_EXPORT_FINISHED:
+hx_player_export_finish();
+InvalidateRect(window, NULL, FALSE);
+return 0;
 case WM_TIMER:
 case WM_AUDIO_UPDATE:
 InvalidateRect(window, NULL, FALSE);
@@ -2599,10 +2740,10 @@ return (int)message.wParam;
 
 
 
-/*
-* Copyright (c) 2016-2026, Olav Sorensen
-* BSD 3-Clause license. See THIRD_PARTY_NOTICES.txt.
-*/
+
+
+
+
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -3300,10 +3441,10 @@ return NULL;
 
 
 
-/*
-* Copyright (c) 2016-2026, Olav Sorensen
-* BSD 3-Clause license. See THIRD_PARTY_NOTICES.txt.
-*/
+
+
+
+
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -3316,17 +3457,28 @@ return NULL;
 #include <wchar.h>
 
 #include "hx_ft2_adapter.h"
+#include "xm_normalization.h"
+#include "hx_mp4_timeline.h"
+#include "hx_mp4_encoder.h"
 
 #define HX_AUDIO_RATE 48000u
 #define HX_AUDIO_FRAMES 1024u
 #define HX_AUDIO_BUFFERS 4u
 #define HX_MAX_FILE_SIZE (512u * 1024u * 1024u)
 #define HX_WM_AUDIO_UPDATE (WM_APP + 1)
+#define HX_EXPORT_FRAME_SAMPLES (HX_AUDIO_RATE / HX_EXPORT_FPS)
+#define HX_EXPORT_HOLD_FRAMES (2u * HX_EXPORT_FPS)
 
 #define HX_FT2_AMP 10
+#define HX_FT2_MIX_SCALE (HX_FT2_AMP / 32.0f)
 #define HX_SCOPE_MINIMUM_PEAK 16u
 #define SMP_DAT_OFFSET ((MAX_LEFT_TAPS * 2) + 1)
 #define SAMPLE_PAD_LENGTH (SMP_DAT_OFFSET + (MAX_RIGHT_TAPS * 2))
+
+_Static_assert(HX_AUDIO_RATE == HX_NORMALIZATION_RATE, "Loudness meter rate must match playback");
+_Static_assert(HX_AUDIO_RATE == HX_MP4_AUDIO_RATE && HX_EXPORT_FPS == HX_MP4_FPS &&
+HX_BORDERLESS_WIDTH == HX_MP4_WIDTH && HX_BORDERLESS_HEIGHT == HX_MP4_HEIGHT &&
+HX_AUDIO_RATE % HX_EXPORT_FPS == 0, "Encoder format must match the export renderer");
 
 typedef struct HxPublishedSnapshot {
 volatile LONG sequence;
@@ -3338,6 +3490,49 @@ instr_t *instruments[MAX_INST + 4];
 note_t *patterns[MAX_PATTERNS];
 int16_t rows[MAX_PATTERNS];
 } HxFt2Core;
+
+typedef struct HxLoadedTrack {
+volatile LONG references;
+HxModule *module;
+HxFt2Core core;
+PTP_WORK normalization_work;
+HANDLE normalization_ready;
+volatile LONG normalization_cancelled;
+float normalization_gain;
+} HxLoadedTrack;
+
+typedef struct HxPlaybackState {
+float normalization_gain;
+bool paused;
+bool repeat_song;
+bool repeat_pattern;
+bool end_pending;
+bool muted[HX_MAX_CHANNELS];
+bool soloed[HX_MAX_CHANNELS];
+uint32_t trigger_serial[HX_MAX_CHANNELS];
+uint16_t master_volume;
+uint16_t volume_boost;
+uint64_t elapsed_frames;
+int16_t analyzer_buffer[HX_AUDIO_FRAMES * 2];
+int16_t mix_mono[HX_MIX_SAMPLES];
+float mix_level;
+uint32_t audio_serial;
+float dither_l, dither_r;
+uint32_t dither_seed;
+} HxPlaybackState;
+
+typedef struct HxExportJob {
+HxLoadedTrack *track;
+HxExportDisplay *display;
+HANDLE cancelled;
+HANDLE thread;
+HWND notify_window;
+uint64_t total_frames;
+volatile LONG progress;
+bool completed;
+wchar_t path[32768];
+wchar_t error[512];
+} HxExportJob;
 
 typedef struct HxRuntime {
 CRITICAL_SECTION lock;
@@ -3353,22 +3548,11 @@ HWAVEOUT wave_out;
 WAVEHDR headers[HX_AUDIO_BUFFERS];
 int16_t buffers[HX_AUDIO_BUFFERS][HX_AUDIO_FRAMES * 2];
 
-HxModule *module;
-HxFt2Core core;
-bool paused;
-bool repeat_song;
-bool repeat_pattern;
-bool end_pending;
-bool muted[HX_MAX_CHANNELS];
-bool soloed[HX_MAX_CHANNELS];
-uint32_t trigger_serial[HX_MAX_CHANNELS];
-uint16_t master_volume;
-uint16_t volume_boost;
-uint64_t elapsed_frames;
-int16_t analyzer_buffer[HX_AUDIO_FRAMES * 2];
-int16_t mix_mono[HX_MIX_SAMPLES];
-float mix_level;
-uint32_t audio_serial;
+HxLoadedTrack *track;
+HxPlaybackState playback;
+HxExportJob *export_job;
+bool normalization_pending;
+bool play_pending;
 
 HxPublishedSnapshot published[3];
 volatile LONG published_index;
@@ -3380,22 +3564,14 @@ const wchar_t *path, wchar_t *error_text, size_t error_count);
 extern void hx_free_module(HxModule *module);
 
 
-audio_t audio;
-editor_t editor;
-ui_t ui;
-cursor_t cursor;
-config_t config;
-hpcFreq_t hpcFreq;
-lastChInstr_t lastChInstr[MAX_CHANNELS];
-voice_t voice[MAX_CHANNELS * 2];
+HxFt2State hx_ft2_playback_state;
+_Thread_local HxFt2State *hx_ft2_thread_state;
 float *fSinc[3], *fSinc8[3], *fSinc16[3];
 uint64_t sincRatio1, sincRatio2;
 
 static HxRuntime runtime;
+static _Thread_local HxPlaybackState *export_playback;
 static float ft2_sqrt_panning[257];
-static float ft2_audio_normalize;
-static float ft2_dither_l, ft2_dither_r;
-static uint32_t ft2_dither_seed = 0x12345000u;
 
 static void runtime_set_error(wchar_t *text, size_t count, const wchar_t *format, ...)
 {
@@ -3411,12 +3587,12 @@ text[count - 1] = L'\0';
 void lockAudio(void)
 {
 EnterCriticalSection(&runtime.lock);
-audio.locked = true;
+HX_FT2.audio.locked = true;
 }
 
 void unlockAudio(void)
 {
-audio.locked = false;
+HX_FT2.audio.locked = false;
 LeaveCriticalSection(&runtime.lock);
 }
 
@@ -3425,10 +3601,10 @@ void stopVoice(int32_t i)
 voice_t *v;
 if (i < 0 || i >= MAX_CHANNELS)
 return;
-v = &voice[i];
+v = &HX_FT2.voice[i];
 memset(v, 0, sizeof(*v));
 v->panning = 128;
-v = &voice[MAX_CHANNELS + i];
+v = &HX_FT2.voice[MAX_CHANNELS + i];
 memset(v, 0, sizeof(*v));
 v->panning = 128;
 }
@@ -3437,41 +3613,46 @@ void stopAllScopes(void) { }
 
 void resetAudioDither(void)
 {
-ft2_dither_seed = 0x12345000u;
-ft2_dither_l = ft2_dither_r = 0.0f;
+HxPlaybackState *playback = export_playback;
+if (playback == NULL && hx_ft2_thread_state != NULL)
+return;
+if (playback == NULL)
+playback = &runtime.playback;
+playback->dither_seed = 0x12345000u;
+playback->dither_l = playback->dither_r = 0.0f;
 }
 
 void lockMixerCallback(void)
 {
-if (!audio.locked)
+if (!HX_FT2.audio.locked)
 lockAudio();
-audio.resetSyncTickTimeFlag = true;
+HX_FT2.audio.resetSyncTickTimeFlag = true;
 stopVoices();
 }
 
 void unlockMixerCallback(void)
 {
 stopVoices();
-if (audio.locked)
+if (HX_FT2.audio.locked)
 unlockAudio();
 }
 
 void pauseAudio(void)
 {
-if (audioPaused) {
+if (HX_FT2.audioPaused) {
 stopVoices();
 return;
 }
 lockAudio();
-audio.resetSyncTickTimeFlag = true;
+HX_FT2.audio.resetSyncTickTimeFlag = true;
 stopVoices();
-audioPaused = true;
+HX_FT2.audioPaused = true;
 unlockAudio();
 }
 
 void resumeAudio(void)
 {
-audioPaused = false;
+HX_FT2.audioPaused = false;
 }
 
 void calcPanningTable(void)
@@ -3483,31 +3664,25 @@ ft2_sqrt_panning[i] = (float)ft2_pan / 65536.0f;
 }
 }
 
-static void set_audio_amp(unsigned master_volume)
-{
-float master = (float)master_volume / 100.0f;
-ft2_audio_normalize = (HX_FT2_AMP / 32.0f) * master * 32768.0f;
-}
-
 void setMixerBPM(int32_t bpm)
 {
 int32_t index;
 if (bpm < MIN_BPM || bpm > MAX_BPM)
 return;
 index = bpm - MIN_BPM;
-audio.samplesPerTickInt = audio.samplesPerTickIntTab[index];
-audio.samplesPerTickFrac = audio.samplesPerTickFracTab[index];
-if (audio.samplesPerTickInt != 0)
-audio.fSamplesPerTickIntMul = 1.0f / audio.samplesPerTickInt;
+HX_FT2.audio.samplesPerTickInt = HX_FT2.audio.samplesPerTickIntTab[index];
+HX_FT2.audio.samplesPerTickFrac = HX_FT2.audio.samplesPerTickFracTab[index];
+if (HX_FT2.audio.samplesPerTickInt != 0)
+HX_FT2.audio.fSamplesPerTickIntMul = 1.0f / HX_FT2.audio.samplesPerTickInt;
 }
 
 static void voice_update_volumes(int32_t index, uint8_t status)
 {
-voice_t *v = &voice[index];
+voice_t *v = &HX_FT2.voice[index];
 bool triggered;
 v->fTargetVolumeL = v->fVolume * ft2_sqrt_panning[256 - v->panning];
 v->fTargetVolumeR = v->fVolume * ft2_sqrt_panning[v->panning];
-if (!audio.volumeRampingFlag) {
+if (!HX_FT2.audio.volumeRampingFlag) {
 v->fCurrVolumeL = v->fTargetVolumeL;
 v->fCurrVolumeR = v->fTargetVolumeR;
 v->volumeRampLength = 0;
@@ -3517,11 +3692,11 @@ return;
 triggered = (status & CS_TRIGGER_VOICE) != 0;
 if (triggered) {
 if (v->fCurrVolumeL > 0.0f || v->fCurrVolumeR > 0.0f) {
-voice_t *fade = &voice[MAX_CHANNELS + index];
+voice_t *fade = &HX_FT2.voice[MAX_CHANNELS + index];
 *fade = *v;
-fade->volumeRampLength = audio.quickVolRampSamples;
-fade->fVolumeLDelta = -fade->fCurrVolumeL * audio.fQuickVolRampSamplesMul;
-fade->fVolumeRDelta = -fade->fCurrVolumeR * audio.fQuickVolRampSamplesMul;
+fade->volumeRampLength = HX_FT2.audio.quickVolRampSamples;
+fade->fVolumeLDelta = -fade->fCurrVolumeL * HX_FT2.audio.fQuickVolRampSamplesMul;
+fade->fVolumeRDelta = -fade->fCurrVolumeR * HX_FT2.audio.fQuickVolRampSamplesMul;
 fade->isFadeOutVoice = true;
 }
 v->fCurrVolumeL = v->fCurrVolumeR = 0.0f;
@@ -3533,11 +3708,11 @@ v->volumeRampLength = 0;
 } else {
 float multiplier;
 if ((status & CS_USE_QUICK_VOLRAMP) != 0) {
-v->volumeRampLength = audio.quickVolRampSamples;
-multiplier = audio.fQuickVolRampSamplesMul;
+v->volumeRampLength = HX_FT2.audio.quickVolRampSamples;
+multiplier = HX_FT2.audio.fQuickVolRampSamplesMul;
 } else {
-v->volumeRampLength = audio.samplesPerTickInt;
-multiplier = audio.fSamplesPerTickIntMul;
+v->volumeRampLength = HX_FT2.audio.samplesPerTickInt;
+multiplier = HX_FT2.audio.fSamplesPerTickIntMul;
 }
 v->fVolumeLDelta = (v->fTargetVolumeL - v->fCurrVolumeL) * multiplier;
 v->fVolumeRDelta = (v->fTargetVolumeR - v->fCurrVolumeR) * multiplier;
@@ -3546,7 +3721,7 @@ v->fVolumeRDelta = (v->fTargetVolumeR - v->fCurrVolumeR) * multiplier;
 
 static void voice_trigger(int32_t channel_index, sample_t *sample, int32_t position)
 {
-voice_t *v = &voice[channel_index];
+voice_t *v = &HX_FT2.voice[channel_index];
 int32_t loop_end;
 uint8_t loop_type;
 bool sample_16bit;
@@ -3581,26 +3756,26 @@ v->active = false;
 return;
 }
 v->mixFuncOffset = (uint8_t)((sample_16bit ? 15 : 0) +
-audio.interpolationType * 3 + loop_type);
+HX_FT2.audio.interpolationType * 3 + loop_type);
 v->active = true;
 }
 
 static void reset_ramp_volumes(void)
 {
 int32_t i;
-for (i = 0; i < song.numChannels; ++i) {
-voice[i].fCurrVolumeL = voice[i].fTargetVolumeL;
-voice[i].fCurrVolumeR = voice[i].fTargetVolumeR;
-voice[i].volumeRampLength = 0;
+for (i = 0; i < HX_FT2.song.numChannels; ++i) {
+HX_FT2.voice[i].fCurrVolumeL = HX_FT2.voice[i].fTargetVolumeL;
+HX_FT2.voice[i].fCurrVolumeR = HX_FT2.voice[i].fTargetVolumeR;
+HX_FT2.voice[i].volumeRampLength = 0;
 }
 }
 
-static void update_voices(void)
+static void update_voices(uint32_t *trigger_serial)
 {
 int32_t i;
-for (i = 0; i < song.numChannels; ++i) {
-channel_t *ch = &channel[i];
-voice_t *v = &voice[i];
+for (i = 0; i < HX_FT2.song.numChannels; ++i) {
+channel_t *ch = &HX_FT2.channel[i];
+voice_t *v = &HX_FT2.voice[i];
 uint8_t status = ch->tmpStatus = ch->status;
 if (status == 0)
 continue;
@@ -3618,7 +3793,8 @@ voice_update_volumes(i, status);
 if ((status & CF_UPDATE_PERIOD) != 0)
 v->delta = period2VoiceDelta(ch->finalPeriod);
 if ((status & CS_TRIGGER_VOICE) != 0) {
-runtime.trigger_serial[i]++;
+if (trigger_serial != NULL)
+trigger_serial[i]++;
 voice_trigger(i, ch->smpPtr, ch->smpStartPos);
 }
 }
@@ -3628,9 +3804,9 @@ static void mix_channels(int32_t samples_to_mix)
 {
 const int32_t ramp_offset = 3 * NUM_INTERPOLATORS * 2;
 int32_t i;
-for (i = 0; i < song.numChannels; ++i) {
-voice_t *v = &voice[i];
-voice_t *fade = &voice[MAX_CHANNELS + i];
+for (i = 0; i < HX_FT2.song.numChannels; ++i) {
+voice_t *v = &HX_FT2.voice[i];
+voice_t *fade = &HX_FT2.voice[MAX_CHANNELS + i];
 if (v->active) {
 bool ramp = v->volumeRampLength > 0;
 if (!ramp && v->fCurrVolumeL == 0.0f && v->fCurrVolumeR == 0.0f)
@@ -3645,10 +3821,38 @@ mixFuncTab[ramp_offset + fade->mixFuncOffset]
 }
 }
 
-static int32_t dither_random(void)
+static void advance_audio_tick(bool *end_pending, bool repeat, uint32_t *trigger_serial)
 {
-ft2_dither_seed = ft2_dither_seed * 134775813u + 1u;
-return (int32_t)ft2_dither_seed;
+audio_t *mixer = &HX_FT2.audio;
+if (*end_pending) {
+*end_pending = false;
+HX_FT2.songPlaying = false;
+HX_FT2.playMode = PLAYMODE_IDLE;
+stopVoices();
+} else {
+HX_FT2.replayerBusy = true;
+if (mixer->volumeRampingFlag)
+reset_ramp_volumes();
+tickReplayer();
+update_voices(trigger_serial);
+HX_FT2.replayerBusy = false;
+if (HX_FT2.editor.wavReachedEndFlag) {
+HX_FT2.editor.wavReachedEndFlag = false;
+*end_pending = !repeat;
+}
+}
+mixer->tickSampleCounter = (int32_t)mixer->samplesPerTickInt;
+mixer->tickSampleCounterFrac += mixer->samplesPerTickFrac;
+if (mixer->tickSampleCounterFrac >= BPM_FRAC_SCALE) {
+mixer->tickSampleCounterFrac &= BPM_FRAC_MASK;
+mixer->tickSampleCounter++;
+}
+}
+
+static int32_t dither_random(HxPlaybackState *playback)
+{
+playback->dither_seed = playback->dither_seed * 134775813u + 1u;
+return (int32_t)playback->dither_seed;
 }
 
 static int16_t saturate_s16(float value)
@@ -3662,57 +3866,61 @@ return INT16_MIN;
 return (int16_t)(int32_t)value;
 }
 
-static void output_16bit(int16_t *output, int16_t *analyzer_output,
-uint32_t frames)
+static void output_16bit(HxPlaybackState *playback, int16_t *output,
+int16_t *analyzer_output, uint32_t frames)
 {
-const float output_gain = 1.0f + (float)runtime.volume_boost / 100.0f;
+const float master = (float)playback->master_volume / 100.0f;
+const float sample_gain = (HX_FT2_MIX_SCALE * master * 32768.0f) *
+playback->normalization_gain;
+const float output_gain = 1.0f + (float)playback->volume_boost / 100.0f;
+audio_t *mixer = &HX_FT2.audio;
 uint32_t i;
 for (i = 0; i < frames; ++i) {
-float noise = (float)dither_random() * (1.0f / ((float)UINT32_MAX + 1.0f));
-float value = (audio.fMixBufferL[i] * ft2_audio_normalize + noise) - ft2_dither_l;
-ft2_dither_l = noise;
+float noise = (float)dither_random(playback) * (1.0f / ((float)UINT32_MAX + 1.0f));
+float value = (mixer->fMixBufferL[i] * sample_gain + noise) - playback->dither_l;
+playback->dither_l = noise;
 analyzer_output[i * 2] = saturate_s16(value);
 output[i * 2] = saturate_s16(value * output_gain);
 
-noise = (float)dither_random() * (1.0f / ((float)UINT32_MAX + 1.0f));
-value = (audio.fMixBufferR[i] * ft2_audio_normalize + noise) - ft2_dither_r;
-ft2_dither_r = noise;
+noise = (float)dither_random(playback) * (1.0f / ((float)UINT32_MAX + 1.0f));
+value = (mixer->fMixBufferR[i] * sample_gain + noise) - playback->dither_r;
+playback->dither_r = noise;
 analyzer_output[i * 2 + 1] = saturate_s16(value);
 output[i * 2 + 1] = saturate_s16(value * output_gain);
-audio.fMixBufferL[i] = audio.fMixBufferR[i] = 0.0f;
+mixer->fMixBufferL[i] = mixer->fMixBufferR[i] = 0.0f;
 }
 }
 
-static void update_mix_visual_locked(const int16_t *output, unsigned frames)
+static void update_mix_visual(HxPlaybackState *playback, const int16_t *output, unsigned frames)
 {
 unsigned retained;
 unsigned copied;
 unsigned i;
 uint64_t absolute_sum = 0;
 if (output == NULL || frames == 0) {
-memset(runtime.mix_mono, 0, sizeof(runtime.mix_mono));
-runtime.mix_level = 0.0f;
-runtime.audio_serial++;
+memset(playback->mix_mono, 0, sizeof(playback->mix_mono));
+playback->mix_level = 0.0f;
+playback->audio_serial++;
 return;
 }
 copied = frames > HX_MIX_SAMPLES ? HX_MIX_SAMPLES : frames;
 retained = HX_MIX_SAMPLES - copied;
 if (retained > 0) {
-memmove(runtime.mix_mono, runtime.mix_mono + copied,
-retained * sizeof(runtime.mix_mono[0]));
+memmove(playback->mix_mono, playback->mix_mono + copied,
+retained * sizeof(playback->mix_mono[0]));
 }
 output += (frames - copied) * 2u;
 for (i = 0; i < copied; ++i) {
 int32_t mixed = (int32_t)output[i * 2u] + output[i * 2u + 1u];
-runtime.mix_mono[retained + i] = (int16_t)(mixed / 2);
+playback->mix_mono[retained + i] = (int16_t)(mixed / 2);
 }
 for (i = 0; i < HX_MIX_SAMPLES; ++i) {
-int32_t sample = runtime.mix_mono[i];
+int32_t sample = playback->mix_mono[i];
 absolute_sum += (uint32_t)(sample < 0 ? -sample : sample);
 }
-runtime.mix_level = (float)absolute_sum /
+playback->mix_level = (float)absolute_sum /
 ((float)HX_MIX_SAMPLES * 32768.0f);
-runtime.audio_serial++;
+playback->audio_serial++;
 }
 
 static void set_channel_mute_locked(unsigned index, bool off)
@@ -3720,8 +3928,8 @@ static void set_channel_mute_locked(unsigned index, bool off)
 channel_t *ch;
 if (index >= MAX_CHANNELS)
 return;
-ch = &channel[index];
-editor.channelMuted[index] = off;
+ch = &HX_FT2.channel[index];
+HX_FT2.editor.channelMuted[index] = off;
 ch->channelOff = off;
 if (off) {
 ch->efx = ch->efxData = 0;
@@ -3737,11 +3945,11 @@ static void apply_channel_modes_locked(void)
 {
 bool has_solo = false;
 unsigned i;
-for (i = 0; i < (unsigned)song.numChannels; ++i)
-has_solo |= runtime.soloed[i];
-for (i = 0; i < (unsigned)song.numChannels; ++i)
-set_channel_mute_locked(i, runtime.muted[i] ||
-(has_solo && !runtime.soloed[i]));
+for (i = 0; i < (unsigned)HX_FT2.song.numChannels; ++i)
+has_solo |= runtime.playback.soloed[i];
+for (i = 0; i < (unsigned)HX_FT2.song.numChannels; ++i)
+set_channel_mute_locked(i, runtime.playback.muted[i] ||
+(has_solo && !runtime.playback.soloed[i]));
 }
 
 static int16_t scope_sample_at(const voice_t *source, int32_t position)
@@ -3753,19 +3961,19 @@ return (int16_t)((int32_t)source->base8[position] * 256);
 return 0;
 }
 
-static void fill_scope_snapshot(unsigned index, HxChannelSnapshot *destination)
+static void fill_scope_snapshot(unsigned index, bool paused, HxChannelSnapshot *destination)
 {
-const voice_t *source = &voice[index];
+const voice_t *source = &HX_FT2.voice[index];
 int32_t position = source->position;
 uint64_t fraction = source->positionFrac;
 bool backwards = source->samplingBackwards;
 unsigned i;
-if (!source->active || channel[index].channelOff || runtime.paused) {
+if (!source->active || HX_FT2.channel[index].channelOff || paused) {
 memset(destination->scope, 0, sizeof(destination->scope));
 return;
 }
 for (i = 0; i < HX_SCOPE_SAMPLES; ++i) {
-float scaled = scope_sample_at(source, position) * channel[index].fFinalVol;
+float scaled = scope_sample_at(source, position) * HX_FT2.channel[index].fFinalVol;
 destination->scope[i] = (int16_t)CLAMP((int32_t)scaled, INT16_MIN, INT16_MAX);
 fraction += source->delta;
 {
@@ -3796,15 +4004,14 @@ backwards = false;
 }
 }
 
-static float scope_scale_for_channel_locked(const channel_t *source)
+static float scope_scale_for_channel(const HxModule *module, const channel_t *source)
 {
 const HxInstrument *instrument;
 const HxSample *sample;
 uint16_t peak;
-if (runtime.module == NULL || source == NULL || source->instrNum == 0 ||
-source->instrNum > runtime.module->instrument_count)
+if (module == NULL || source->instrNum == 0 || source->instrNum > module->instrument_count)
 return 0.0f;
-instrument = &runtime.module->instruments[source->instrNum - 1u];
+instrument = &module->instruments[source->instrNum - 1u];
 if (source->smpNum >= instrument->sample_count)
 return 0.0f;
 sample = &instrument->samples[source->smpNum];
@@ -3814,46 +4021,42 @@ return 0.0f;
 return 32767.0f / (float)peak;
 }
 
-static void publish_snapshot_locked(void)
+static void fill_playback_snapshot(const HxPlaybackState *playback, const HxModule *module,
+HxPlaybackSnapshot *snapshot)
 {
-LONG current = InterlockedCompareExchange(&runtime.published_index, 0, 0);
-LONG next = (current + 1) % 3;
-HxPublishedSnapshot *published = &runtime.published[next];
-HxPlaybackSnapshot *snapshot = &published->data;
 unsigned i;
-InterlockedIncrement(&published->sequence);
 memset(snapshot, 0, sizeof(*snapshot));
-snapshot->loaded = runtime.module != NULL;
-snapshot->playing = songPlaying;
-snapshot->paused = runtime.paused;
-snapshot->repeat_song = runtime.repeat_song;
-snapshot->repeat_pattern = runtime.repeat_pattern;
-snapshot->master_volume = runtime.master_volume;
-snapshot->volume_boost = runtime.volume_boost;
-snapshot->elapsed_frames = runtime.elapsed_frames;
-snapshot->audio_serial = runtime.audio_serial;
-snapshot->mix_level = runtime.mix_level;
-memcpy(snapshot->mix_mono, runtime.mix_mono, sizeof(snapshot->mix_mono));
-if (runtime.module != NULL) {
-snapshot->order = song.curReplayerSongPos;
-snapshot->pattern = song.curReplayerPattNum;
-snapshot->row = song.curReplayerRow;
-snapshot->tick = song.curReplayerTick;
-if (!songPlaying) {
-snapshot->order = (uint16_t)CLAMP(song.songPos, 0, 255);
-snapshot->pattern = (uint16_t)CLAMP(song.pattNum, 0, 255);
-snapshot->row = (uint16_t)CLAMP(song.row, 0, 255);
+snapshot->loaded = module != NULL;
+snapshot->playing = HX_FT2.songPlaying;
+snapshot->paused = playback->paused;
+snapshot->repeat_song = playback->repeat_song;
+snapshot->repeat_pattern = playback->repeat_pattern;
+snapshot->master_volume = playback->master_volume;
+snapshot->volume_boost = playback->volume_boost;
+snapshot->elapsed_frames = playback->elapsed_frames;
+snapshot->audio_serial = playback->audio_serial;
+snapshot->mix_level = playback->mix_level;
+memcpy(snapshot->mix_mono, playback->mix_mono, sizeof(snapshot->mix_mono));
+if (module != NULL) {
+snapshot->order = HX_FT2.song.curReplayerSongPos;
+snapshot->pattern = HX_FT2.song.curReplayerPattNum;
+snapshot->row = HX_FT2.song.curReplayerRow;
+snapshot->tick = HX_FT2.song.curReplayerTick;
+if (!HX_FT2.songPlaying) {
+snapshot->order = (uint16_t)CLAMP(HX_FT2.song.songPos, 0, 255);
+snapshot->pattern = (uint16_t)CLAMP(HX_FT2.song.pattNum, 0, 255);
+snapshot->row = (uint16_t)CLAMP(HX_FT2.song.row, 0, 255);
 snapshot->tick = 0;
 }
-snapshot->speed = song.speed;
-snapshot->bpm = song.BPM;
-snapshot->global_volume = song.globalVolume;
-snapshot->channel_count = (uint16_t)song.numChannels;
+snapshot->speed = HX_FT2.song.speed;
+snapshot->bpm = HX_FT2.song.BPM;
+snapshot->global_volume = HX_FT2.song.globalVolume;
+snapshot->channel_count = (uint16_t)HX_FT2.song.numChannels;
 }
 for (i = 0; i < snapshot->channel_count; ++i) {
 HxChannelSnapshot *out = &snapshot->channels[i];
-channel_t *ch = &channel[i];
-voice_t *v = &voice[i];
+channel_t *ch = &HX_FT2.channel[i];
+voice_t *v = &HX_FT2.voice[i];
 out->note = ch->noteNum;
 out->instrument = ch->instrNum;
 out->sample = ch->smpNum;
@@ -3861,79 +4064,89 @@ out->volume = (uint8_t)CLAMP(ch->outVol, 0, 64);
 out->panning = ch->finalPan;
 out->effect = ch->efx;
 out->parameter = ch->efxData;
-out->muted = runtime.muted[i];
-out->soloed = runtime.soloed[i];
+out->muted = playback->muted[i];
+out->soloed = playback->soloed[i];
 out->active = v->active && ch->fFinalVol > 0.0f && !ch->channelOff;
 out->sample_position = v->active && v->position >= 0 ? (uint32_t)v->position : 0;
-out->trigger_serial = runtime.trigger_serial[i];
-out->scope_scale = scope_scale_for_channel_locked(ch);
-fill_scope_snapshot(i, out);
+out->trigger_serial = playback->trigger_serial[i];
+out->scope_scale = scope_scale_for_channel(module, ch);
+fill_scope_snapshot(i, playback->paused, out);
 }
+}
+
+static void publish_snapshot_locked(void)
+{
+LONG current = InterlockedCompareExchange(&runtime.published_index, 0, 0);
+LONG next = (current + 1) % 3;
+HxPublishedSnapshot *published = &runtime.published[next];
+InterlockedIncrement(&published->sequence);
+fill_playback_snapshot(&runtime.playback, hx_player_module(), &published->data);
 MemoryBarrier();
 InterlockedIncrement(&published->sequence);
 InterlockedExchange(&runtime.published_index, next);
 }
 
-static void render_audio(int16_t *output, unsigned frames)
+static HxMp4TimelineResult prepare_audio_tick(HxPlaybackState *playback, HxMp4Timeline *timeline)
+{
+if (HX_FT2.audio.tickSampleCounter > 0)
+return HX_MP4_TIMELINE_CONTINUE;
+if (timeline != NULL) {
+HxMp4TimelineResult result;
+if (playback->end_pending)
+return HX_MP4_TIMELINE_END;
+result = hx_mp4_timeline_visit(timeline, &HX_FT2);
+if (result != HX_MP4_TIMELINE_CONTINUE)
+return result;
+}
+advance_audio_tick(&playback->end_pending, playback->repeat_song || playback->repeat_pattern,
+playback->trigger_serial);
+return HX_MP4_TIMELINE_CONTINUE;
+}
+
+static unsigned render_mix(HxPlaybackState *playback, int16_t *output, unsigned frames,
+HxMp4Timeline *timeline, HxMp4TimelineResult *result)
 {
 unsigned position = 0;
-lockAudio();
-if (runtime.module == NULL || runtime.paused || audioPaused) {
-memset(output, 0, frames * 2 * sizeof(*output));
-memset(runtime.analyzer_buffer, 0,
-frames * 2 * sizeof(runtime.analyzer_buffer[0]));
-update_mix_visual_locked(runtime.analyzer_buffer, frames);
-publish_snapshot_locked();
-unlockAudio();
-return;
-}
 while (position < frames) {
 uint32_t samples_to_mix;
-if (audio.tickSampleCounter <= 0) {
-if (runtime.end_pending) {
-runtime.end_pending = false;
-songPlaying = false;
-playMode = PLAYMODE_IDLE;
-stopVoices();
-} else {
-replayerBusy = true;
-if (audio.volumeRampingFlag)
-reset_ramp_volumes();
-tickReplayer();
-update_voices();
-replayerBusy = false;
-if (editor.wavReachedEndFlag) {
-editor.wavReachedEndFlag = false;
-if (!runtime.repeat_song && !runtime.repeat_pattern)
-runtime.end_pending = true;
-}
-}
-audio.tickSampleCounter = (int32_t)audio.samplesPerTickInt;
-audio.tickSampleCounterFrac += audio.samplesPerTickFrac;
-if (audio.tickSampleCounterFrac >= BPM_FRAC_SCALE) {
-audio.tickSampleCounterFrac &= BPM_FRAC_MASK;
-audio.tickSampleCounter++;
-}
+HxMp4TimelineResult tick_result = prepare_audio_tick(playback, timeline);
+if (tick_result != HX_MP4_TIMELINE_CONTINUE) {
+*result = tick_result;
+break;
 }
 samples_to_mix = frames - position;
-if (audio.tickSampleCounter > 0 &&
-samples_to_mix > (uint32_t)audio.tickSampleCounter)
-samples_to_mix = (uint32_t)audio.tickSampleCounter;
-if (songPlaying || voice[0].active) {
+if (HX_FT2.audio.tickSampleCounter > 0 &&
+samples_to_mix > (uint32_t)HX_FT2.audio.tickSampleCounter)
+samples_to_mix = (uint32_t)HX_FT2.audio.tickSampleCounter;
+if (HX_FT2.songPlaying || HX_FT2.voice[0].active) {
 mix_channels((int32_t)samples_to_mix);
-output_16bit(output + position * 2,
-runtime.analyzer_buffer + position * 2, samples_to_mix);
+output_16bit(playback, output + position * 2,
+playback->analyzer_buffer + position * 2, samples_to_mix);
 } else {
 memset(output + position * 2, 0, samples_to_mix * 2 * sizeof(*output));
-memset(runtime.analyzer_buffer + position * 2, 0,
-samples_to_mix * 2 * sizeof(runtime.analyzer_buffer[0]));
+memset(playback->analyzer_buffer + position * 2, 0,
+samples_to_mix * 2 * sizeof(playback->analyzer_buffer[0]));
 }
-audio.tickSampleCounter -= (int32_t)samples_to_mix;
+HX_FT2.audio.tickSampleCounter -= (int32_t)samples_to_mix;
 position += samples_to_mix;
-if (songPlaying)
-runtime.elapsed_frames += samples_to_mix;
+if (HX_FT2.songPlaying)
+playback->elapsed_frames += samples_to_mix;
 }
-update_mix_visual_locked(runtime.analyzer_buffer, frames);
+if (position != 0)
+update_mix_visual(playback, playback->analyzer_buffer, position);
+return position;
+}
+
+static void render_audio(int16_t *output, unsigned frames)
+{
+lockAudio();
+if (runtime.track == NULL || runtime.normalization_pending || runtime.playback.paused ||
+HX_FT2.audioPaused) {
+memset(output, 0, frames * 2 * sizeof(*output));
+update_mix_visual(&runtime.playback, NULL, 0);
+} else {
+(void)render_mix(&runtime.playback, output, frames, NULL, NULL);
+}
 publish_snapshot_locked();
 unlockAudio();
 }
@@ -4159,94 +4372,212 @@ runtime_set_error(error_text, error_count, L"Not enough memory for the historica
 return false;
 }
 
-static void install_core_locked(HxModule *module, const HxFt2Core *core)
+static void install_decoder(const HxModule *module, const HxFt2Core *core)
 {
 unsigned i;
-memset(&song, 0, sizeof(song));
-memset(&editor, 0, sizeof(editor));
-memset(&ui, 0, sizeof(ui));
-memset(&cursor, 0, sizeof(cursor));
-memset(channel, 0, sizeof(channel));
-memset(voice, 0, sizeof(voice));
-memcpy(instr, core->instruments, sizeof(core->instruments));
-memcpy(pattern, core->patterns, sizeof(core->patterns));
-memcpy(patternNumRows, core->rows, sizeof(core->rows));
-memcpy(song.name, module->title, sizeof(module->title));
+memset(&HX_FT2.song, 0, sizeof(HX_FT2.song));
+memset(&HX_FT2.editor, 0, sizeof(HX_FT2.editor));
+memset(&HX_FT2.ui, 0, sizeof(HX_FT2.ui));
+memset(&HX_FT2.cursor, 0, sizeof(HX_FT2.cursor));
+memset(HX_FT2.channel, 0, sizeof(HX_FT2.channel));
+memset(HX_FT2.voice, 0, sizeof(HX_FT2.voice));
+memcpy(HX_FT2.instr, core->instruments, sizeof(core->instruments));
+memcpy(HX_FT2.pattern, core->patterns, sizeof(core->patterns));
+memcpy(HX_FT2.patternNumRows, core->rows, sizeof(core->rows));
+memcpy(HX_FT2.song.name, module->title, sizeof(module->title));
 for (i = 0; i < module->instrument_count; ++i)
-memcpy(song.instrName[i + 1], module->instruments[i].name,
+memcpy(HX_FT2.song.instrName[i + 1], module->instruments[i].name,
 sizeof(module->instruments[i].name));
-song.songLength = module->song_length;
-song.songLoopStart = module->restart_position;
-song.numChannels = module->channel_count;
-song.BPM = module->initial_bpm;
-song.speed = song.initialSpeed = module->initial_speed;
-song.globalVolume = 64;
-song.tick = 1;
-memcpy(song.orders, module->orders, sizeof(song.orders));
-song.songPos = 0;
-song.pattNum = song.orders[0];
-song.currNumRows = patternNumRows[song.pattNum];
-song.row = 0;
-song.curReplayerSongPos = 0;
-song.curReplayerPattNum = (uint8_t)song.pattNum;
-song.curReplayerRow = 0;
-editor.BPM = song.BPM;
-editor.speed = song.speed;
-editor.globalVolume = 64;
-editor.editPattern = (uint16_t)song.pattNum;
-editor.tmpPattern = (uint16_t)song.pattNum;
-audio.linearPeriodsFlag = module->linear_periods;
-note2PeriodLUT = module->linear_periods ? linearPeriodLUT : amigaPeriodLUT;
+HX_FT2.song.songLength = module->song_length;
+HX_FT2.song.songLoopStart = module->restart_position;
+HX_FT2.song.numChannels = module->channel_count;
+HX_FT2.song.BPM = module->initial_bpm;
+HX_FT2.song.speed = HX_FT2.song.initialSpeed = module->initial_speed;
+HX_FT2.song.globalVolume = 64;
+HX_FT2.song.tick = 1;
+memcpy(HX_FT2.song.orders, module->orders, sizeof(HX_FT2.song.orders));
+HX_FT2.song.songPos = 0;
+HX_FT2.song.pattNum = HX_FT2.song.orders[0];
+HX_FT2.song.currNumRows = HX_FT2.patternNumRows[HX_FT2.song.pattNum];
+HX_FT2.song.row = 0;
+HX_FT2.song.curReplayerSongPos = 0;
+HX_FT2.song.curReplayerPattNum = (uint8_t)HX_FT2.song.pattNum;
+HX_FT2.song.curReplayerRow = 0;
+HX_FT2.editor.BPM = HX_FT2.song.BPM;
+HX_FT2.editor.speed = HX_FT2.song.speed;
+HX_FT2.editor.globalVolume = 64;
+HX_FT2.editor.editPattern = (uint16_t)HX_FT2.song.pattNum;
+HX_FT2.editor.tmpPattern = (uint16_t)HX_FT2.song.pattNum;
+HX_FT2.audio.linearPeriodsFlag = module->linear_periods;
+HX_FT2.note2PeriodLUT = module->linear_periods ? linearPeriodLUT : amigaPeriodLUT;
 resetChannels();
-setMixerBPM(song.BPM);
-playMode = PLAYMODE_IDLE;
-songPlaying = false;
-musicPaused = false;
-runtime.paused = false;
-runtime.end_pending = false;
-runtime.elapsed_frames = 0;
-memset(runtime.muted, 0, sizeof(runtime.muted));
-memset(runtime.soloed, 0, sizeof(runtime.soloed));
-audio.tickSampleCounter = 0;
-audio.tickSampleCounterFrac = 0;
+setMixerBPM(HX_FT2.song.BPM);
+HX_FT2.playMode = PLAYMODE_IDLE;
+HX_FT2.songPlaying = false;
+HX_FT2.musicPaused = false;
+HX_FT2.audio.tickSampleCounter = 0;
+HX_FT2.audio.tickSampleCounterFrac = 0;
+}
+
+static void install_core_locked(const HxModule *module, const HxFt2Core *core)
+{
+install_decoder(module, core);
+HX_FT2.audioPaused = false;
+runtime.playback.normalization_gain = 1.0f;
+runtime.normalization_pending = true;
+runtime.play_pending = false;
+runtime.playback.paused = false;
+runtime.playback.end_pending = false;
+runtime.playback.elapsed_frames = 0;
+memset(runtime.playback.muted, 0, sizeof(runtime.playback.muted));
+memset(runtime.playback.soloed, 0, sizeof(runtime.playback.soloed));
 resetAudioDither();
 }
+
+static void init_private_decoder(HxFt2State *decoder, const HxLoadedTrack *track,
+float *left, float *right)
+{
+decoder->hpcFreq.freq64 = hx_ft2_playback_state.hpcFreq.freq64;
+decoder->config.specialFlags2 = hx_ft2_playback_state.config.specialFlags2;
+decoder->audio.freq = hx_ft2_playback_state.audio.freq;
+decoder->audio.interpolationType = hx_ft2_playback_state.audio.interpolationType;
+decoder->audio.volumeRampingFlag = hx_ft2_playback_state.audio.volumeRampingFlag;
+decoder->audio.fMixBufferL = left;
+decoder->audio.fMixBufferR = right;
+decoder->audio.locked = true;
+hx_ft2_thread_state = decoder;
+calcMiscReplayerVars();
+calcReplayerVars(FT2_REF_AUDIO_RATE, decoder->audio.freq);
+install_decoder(track->module, &track->core);
+}
+
+static void request_playback_locked(void)
+{
+if (runtime.normalization_pending) {
+runtime.play_pending = true;
+return;
+}
+if (runtime.playback.paused) {
+runtime.playback.paused = false;
+return;
+}
+if (!HX_FT2.songPlaying) {
+HX_FT2.editor.songPos = HX_FT2.song.songPos;
+startPlayingLocked(runtime.playback.repeat_pattern ? PLAYMODE_PATT : PLAYMODE_SONG, HX_FT2.song.row);
+}
+runtime.playback.end_pending = false;
+}
+
+static void CALLBACK normalization_worker(PTP_CALLBACK_INSTANCE instance, void *context,
+PTP_WORK work)
+{
+HxLoadedTrack *track = context;
+HxFt2State decoder = {0};
+HxLoudnessScan scan = {0};
+float left[HX_AUDIO_FRAMES] = {0};
+float right[HX_AUDIO_FRAMES] = {0};
+bool end_pending = false;
+float gain;
+(void)instance;
+(void)work;
+
+if (InterlockedCompareExchange(&track->normalization_cancelled, 0, 0) != 0)
+return;
+init_private_decoder(&decoder, track, left, right);
+startPlayingLocked(PLAYMODE_SONG, 0);
+
+while (scan.frames < HX_NORMALIZATION_MAX_FRAMES &&
+InterlockedCompareExchange(&track->normalization_cancelled, 0, 0) == 0) {
+unsigned frames = HX_AUDIO_FRAMES - scan.frames % HX_AUDIO_FRAMES;
+if (decoder.audio.tickSampleCounter <= 0) {
+if (end_pending)
+break;
+advance_audio_tick(&end_pending, false, NULL);
+}
+if (frames > (unsigned)decoder.audio.tickSampleCounter)
+frames = (unsigned)decoder.audio.tickSampleCounter;
+if (frames > HX_NORMALIZATION_MAX_FRAMES - scan.frames)
+frames = HX_NORMALIZATION_MAX_FRAMES - scan.frames;
+mix_channels((int32_t)frames);
+hx_loudness_scan_add(&scan, left, right, frames, HX_FT2_MIX_SCALE);
+memset(left, 0, frames * sizeof(left[0]));
+memset(right, 0, frames * sizeof(right[0]));
+decoder.audio.tickSampleCounter -= (int32_t)frames;
+}
+gain = hx_loudness_scan_gain(&scan);
+hx_ft2_thread_state = NULL;
+
+lockAudio();
+if (InterlockedCompareExchange(&track->normalization_cancelled, 0, 0) == 0) {
+track->normalization_gain = gain;
+if (runtime.track == track) {
+runtime.playback.normalization_gain = gain;
+runtime.normalization_pending = false;
+if (runtime.play_pending) {
+runtime.play_pending = false;
+request_playback_locked();
+}
+publish_snapshot_locked();
+}
+SetEvent(track->normalization_ready);
+}
+unlockAudio();
+}
+
+static void release_track(HxLoadedTrack *track)
+{
+if (track == NULL || InterlockedDecrement(&track->references) != 0)
+return;
+if (track->normalization_work != NULL) {
+InterlockedExchange(&track->normalization_cancelled, 1);
+WaitForThreadpoolWorkCallbacks(track->normalization_work, TRUE);
+CloseThreadpoolWork(track->normalization_work);
+}
+if (track->normalization_ready != NULL)
+CloseHandle(track->normalization_ready);
+free_core(&track->core);
+hx_free_module(track->module);
+free(track);
+}
+
+static void cancel_export(void);
 
 bool hx_player_init(HWND notify_window, wchar_t *error_text, size_t error_count)
 {
 LARGE_INTEGER frequency;
 memset(&runtime, 0, sizeof(runtime));
-memset(&audio, 0, sizeof(audio));
-memset(&config, 0, sizeof(config));
+memset(&hx_ft2_playback_state, 0, sizeof(hx_ft2_playback_state));
 InitializeCriticalSection(&runtime.lock);
 runtime.lock_initialized = true;
 runtime.notify_window = notify_window;
-runtime.master_volume = 100;
-runtime.volume_boost = 0;
+runtime.playback.master_volume = 100;
+runtime.playback.volume_boost = 0;
+runtime.playback.normalization_gain = 1.0f;
 runtime.stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 runtime.audio_event = CreateEventW(NULL, FALSE, FALSE, NULL);
 runtime.ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
-audio.fMixBufferL = (float *)calloc(HX_AUDIO_FRAMES, sizeof(float));
-audio.fMixBufferR = (float *)calloc(HX_AUDIO_FRAMES, sizeof(float));
+HX_FT2.audio.fMixBufferL = (float *)calloc(HX_AUDIO_FRAMES, sizeof(float));
+HX_FT2.audio.fMixBufferR = (float *)calloc(HX_AUDIO_FRAMES, sizeof(float));
 if (runtime.stop_event == NULL || runtime.audio_event == NULL ||
-runtime.ready_event == NULL || audio.fMixBufferL == NULL ||
-audio.fMixBufferR == NULL) {
+runtime.ready_event == NULL ||
+HX_FT2.audio.fMixBufferL == NULL ||
+HX_FT2.audio.fMixBufferR == NULL) {
 runtime_set_error(error_text, error_count, L"Could not allocate audio synchronization or mix buffers.");
 hx_player_shutdown();
 return false;
 }
 if (QueryPerformanceFrequency(&frequency))
-hpcFreq.freq64 = (uint64_t)frequency.QuadPart;
+HX_FT2.hpcFreq.freq64 = (uint64_t)frequency.QuadPart;
 else
-hpcFreq.freq64 = 10000000u;
-audio.freq = HX_AUDIO_RATE;
-audio.interpolationType = INTERPOLATION_LINEAR;
-audio.volumeRampingFlag = true;
+HX_FT2.hpcFreq.freq64 = 10000000u;
+HX_FT2.audio.freq = HX_AUDIO_RATE;
+HX_FT2.audio.interpolationType = INTERPOLATION_LINEAR;
+HX_FT2.audio.volumeRampingFlag = true;
 calcPanningTable();
 calcMiscReplayerVars();
 calcReplayerVars(FT2_REF_AUDIO_RATE, HX_AUDIO_RATE);
 setMixerBPM(125);
-set_audio_amp(runtime.master_volume);
+resetAudioDither();
 publish_snapshot_locked();
 runtime.audio_thread = CreateThread(NULL, 0, audio_thread_proc, NULL, 0, NULL);
 if (runtime.audio_thread == NULL) {
@@ -4265,10 +4596,18 @@ return true;
 
 void hx_player_shutdown(void)
 {
-HxModule *module;
-HxFt2Core core;
+HxLoadedTrack *track = NULL;
 if (runtime.stop_event != NULL)
 SetEvent(runtime.stop_event);
+cancel_export();
+if (runtime.lock_initialized) {
+lockAudio();
+track = runtime.track;
+runtime.track = NULL;
+runtime.play_pending = false;
+unlockAudio();
+}
+release_track(track);
 if (runtime.audio_thread != NULL) {
 (void)WaitForSingleObject(runtime.audio_thread, 10000);
 CloseHandle(runtime.audio_thread);
@@ -4277,15 +4616,9 @@ runtime.audio_thread = NULL;
 if (runtime.ready_event != NULL) { CloseHandle(runtime.ready_event); runtime.ready_event = NULL; }
 if (runtime.audio_event != NULL) { CloseHandle(runtime.audio_event); runtime.audio_event = NULL; }
 if (runtime.stop_event != NULL) { CloseHandle(runtime.stop_event); runtime.stop_event = NULL; }
-module = runtime.module;
-runtime.module = NULL;
-core = runtime.core;
-memset(&runtime.core, 0, sizeof(runtime.core));
-hx_free_module(module);
-free_core(&core);
-free(audio.fMixBufferL);
-free(audio.fMixBufferR);
-audio.fMixBufferL = audio.fMixBufferR = NULL;
+free(HX_FT2.audio.fMixBufferL);
+free(HX_FT2.audio.fMixBufferR);
+HX_FT2.audio.fMixBufferL = HX_FT2.audio.fMixBufferR = NULL;
 if (runtime.lock_initialized) {
 DeleteCriticalSection(&runtime.lock);
 runtime.lock_initialized = false;
@@ -4299,9 +4632,8 @@ LARGE_INTEGER file_size;
 uint8_t *data;
 DWORD bytes_read;
 HxModule *module;
-HxModule *old_module;
-HxFt2Core new_core;
-HxFt2Core old_core;
+HxLoadedTrack *track;
+HxLoadedTrack *old_track;
 if (path == NULL || path[0] == L'\0') {
 runtime_set_error(error_text, error_count, L"No XM file was selected.");
 return false;
@@ -4340,29 +4672,40 @@ error_text, error_count);
 free(data);
 if (module == NULL)
 return false;
-if (!build_core(module, &new_core, error_text, error_count)) {
+track = calloc(1, sizeof(*track));
+if (track == NULL) {
 hx_free_module(module);
+runtime_set_error(error_text, error_count, L"Not enough memory to load the XM.");
+return false;
+}
+track->references = 1;
+track->module = module;
+if (!build_core(module, &track->core, error_text, error_count)) {
+release_track(track);
+return false;
+}
+track->normalization_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+track->normalization_work = CreateThreadpoolWork(normalization_worker, track, NULL);
+if (track->normalization_ready == NULL || track->normalization_work == NULL) {
+runtime_set_error(error_text, error_count, L"Could not initialize the XM decoder.");
+release_track(track);
 return false;
 }
 
-pauseAudio();
 lockAudio();
-old_module = runtime.module;
-old_core = runtime.core;
-runtime.module = module;
-runtime.core = new_core;
-install_core_locked(module, &runtime.core);
+old_track = runtime.track;
+runtime.track = track;
+install_core_locked(module, &track->core);
 publish_snapshot_locked();
 unlockAudio();
-hx_free_module(old_module);
-free_core(&old_core);
-resumeAudio();
+SubmitThreadpoolWork(track->normalization_work);
+release_track(old_track);
 return true;
 }
 
 const HxModule *hx_player_module(void)
 {
-return runtime.module;
+return runtime.track != NULL ? runtime.track->module : NULL;
 }
 
 void hx_player_get_snapshot(HxPlaybackSnapshot *snapshot)
@@ -4389,22 +4732,9 @@ memset(snapshot, 0, sizeof(*snapshot));
 
 void hx_player_play(void)
 {
-if (runtime.module == NULL)
-return;
-if (runtime.paused) {
 lockAudio();
-runtime.paused = false;
-publish_snapshot_locked();
-unlockAudio();
-return;
-}
-if (!songPlaying) {
-editor.songPos = song.songPos;
-startPlaying(runtime.repeat_pattern ? PLAYMODE_PATT : PLAYMODE_SONG, song.row);
-}
-lockAudio();
-runtime.paused = false;
-runtime.end_pending = false;
+if (runtime.track != NULL)
+request_playback_locked();
 publish_snapshot_locked();
 unlockAudio();
 }
@@ -4412,48 +4742,44 @@ unlockAudio();
 void hx_player_pause_toggle(void)
 {
 lockAudio();
-if (songPlaying)
-runtime.paused = !runtime.paused;
+if (HX_FT2.songPlaying)
+runtime.playback.paused = !runtime.playback.paused;
 publish_snapshot_locked();
 unlockAudio();
 }
 
-static void reset_song_locked(bool start)
+static void reset_song_state(HxPlaybackState *playback, const HxModule *module)
 {
 stopVoices();
-playMode = PLAYMODE_IDLE;
-songPlaying = false;
-runtime.paused = false;
-runtime.end_pending = false;
-runtime.elapsed_frames = 0;
-song.speed = song.initialSpeed;
-song.BPM = runtime.module != NULL ? runtime.module->initial_bpm : 125;
-song.globalVolume = 64;
-song.playbackSeconds = 0;
-song.playbackSecondsFrac = 0;
-song.tick = 1;
-editor.songPos = 0;
-editor.row = 0;
+HX_FT2.playMode = PLAYMODE_IDLE;
+HX_FT2.songPlaying = false;
+playback->paused = false;
+playback->end_pending = false;
+playback->elapsed_frames = 0;
+HX_FT2.song.speed = HX_FT2.song.initialSpeed;
+HX_FT2.song.BPM = module->initial_bpm;
+HX_FT2.song.globalVolume = 64;
+HX_FT2.song.playbackSeconds = 0;
+HX_FT2.song.playbackSecondsFrac = 0;
+HX_FT2.song.tick = 1;
+HX_FT2.editor.songPos = 0;
+HX_FT2.editor.row = 0;
 setSongPos(0, 0, RESET_SONG_TICK);
-song.curReplayerSongPos = 0;
-song.curReplayerPattNum = (uint8_t)song.pattNum;
-song.curReplayerRow = 0;
-song.curReplayerTick = 0;
-setMixerBPM(song.BPM);
-audio.tickSampleCounter = 0;
-audio.tickSampleCounterFrac = 0;
-if (start) {
-playMode = runtime.repeat_pattern ? PLAYMODE_PATT : PLAYMODE_SONG;
-songPlaying = true;
-resetReplayerState();
-}
+HX_FT2.song.curReplayerSongPos = 0;
+HX_FT2.song.curReplayerPattNum = (uint8_t)HX_FT2.song.pattNum;
+HX_FT2.song.curReplayerRow = 0;
+HX_FT2.song.curReplayerTick = 0;
+setMixerBPM(HX_FT2.song.BPM);
+HX_FT2.audio.tickSampleCounter = 0;
+HX_FT2.audio.tickSampleCounterFrac = 0;
 }
 
 void hx_player_stop(void)
 {
 lockAudio();
-if (runtime.module != NULL)
-reset_song_locked(false);
+runtime.play_pending = false;
+if (runtime.track != NULL)
+reset_song_state(&runtime.playback, runtime.track->module);
 publish_snapshot_locked();
 unlockAudio();
 }
@@ -4461,8 +4787,10 @@ unlockAudio();
 void hx_player_restart(void)
 {
 lockAudio();
-if (runtime.module != NULL)
-reset_song_locked(true);
+if (runtime.track != NULL) {
+reset_song_state(&runtime.playback, runtime.track->module);
+request_playback_locked();
+}
 publish_snapshot_locked();
 unlockAudio();
 }
@@ -4470,45 +4798,47 @@ unlockAudio();
 void hx_player_seek_order(int order)
 {
 bool keep_playing;
-if (runtime.module == NULL)
+const HxModule *module = hx_player_module();
+if (module == NULL)
 return;
 lockAudio();
-keep_playing = songPlaying;
-order = CLAMP(order, 0, runtime.module->song_length - 1);
+keep_playing = HX_FT2.songPlaying;
+order = CLAMP(order, 0, module->song_length - 1);
 stopVoices();
 setNewSongPos(order);
-editor.songPos = (int16_t)order;
-song.curReplayerSongPos = (uint8_t)order;
-song.curReplayerPattNum = (uint8_t)song.pattNum;
-song.curReplayerRow = 0;
-audio.tickSampleCounter = 0;
-audio.tickSampleCounterFrac = 0;
-songPlaying = keep_playing;
-runtime.paused = false;
-runtime.end_pending = false;
+HX_FT2.editor.songPos = (int16_t)order;
+HX_FT2.song.curReplayerSongPos = (uint8_t)order;
+HX_FT2.song.curReplayerPattNum = (uint8_t)HX_FT2.song.pattNum;
+HX_FT2.song.curReplayerRow = 0;
+HX_FT2.audio.tickSampleCounter = 0;
+HX_FT2.audio.tickSampleCounterFrac = 0;
+HX_FT2.songPlaying = keep_playing;
+runtime.playback.paused = false;
+runtime.playback.end_pending = false;
 publish_snapshot_locked();
 unlockAudio();
 }
 
 void hx_player_previous_order(void)
 {
-hx_player_seek_order(song.songPos > 0 ? song.songPos - 1 : 0);
+hx_player_seek_order(HX_FT2.song.songPos > 0 ? HX_FT2.song.songPos - 1 : 0);
 }
 
 void hx_player_next_order(void)
 {
-int next = song.songPos + 1;
-if (runtime.module != NULL && next >= runtime.module->song_length)
-next = runtime.module->song_length - 1;
+int next = HX_FT2.song.songPos + 1;
+const HxModule *module = hx_player_module();
+if (module != NULL && next >= module->song_length)
+next = module->song_length - 1;
 hx_player_seek_order(next);
 }
 
 void hx_player_set_repeat_song(bool enabled)
 {
 lockAudio();
-runtime.repeat_song = enabled;
+runtime.playback.repeat_song = enabled;
 if (enabled)
-runtime.end_pending = false;
+runtime.playback.end_pending = false;
 publish_snapshot_locked();
 unlockAudio();
 }
@@ -4516,9 +4846,9 @@ unlockAudio();
 void hx_player_set_repeat_pattern(bool enabled)
 {
 lockAudio();
-runtime.repeat_pattern = enabled;
-if (songPlaying)
-playMode = enabled ? PLAYMODE_PATT : PLAYMODE_SONG;
+runtime.playback.repeat_pattern = enabled;
+if (HX_FT2.songPlaying)
+HX_FT2.playMode = enabled ? PLAYMODE_PATT : PLAYMODE_SONG;
 publish_snapshot_locked();
 unlockAudio();
 }
@@ -4526,8 +4856,8 @@ unlockAudio();
 void hx_player_toggle_mute(unsigned index)
 {
 lockAudio();
-if (runtime.module != NULL && index < runtime.module->channel_count) {
-runtime.muted[index] = !runtime.muted[index];
+if (runtime.track != NULL && index < runtime.track->module->channel_count) {
+runtime.playback.muted[index] = !runtime.playback.muted[index];
 apply_channel_modes_locked();
 }
 publish_snapshot_locked();
@@ -4537,8 +4867,8 @@ unlockAudio();
 void hx_player_toggle_solo(unsigned index)
 {
 lockAudio();
-if (runtime.module != NULL && index < runtime.module->channel_count) {
-runtime.soloed[index] = !runtime.soloed[index];
+if (runtime.track != NULL && index < runtime.track->module->channel_count) {
+runtime.playback.soloed[index] = !runtime.playback.soloed[index];
 apply_channel_modes_locked();
 }
 publish_snapshot_locked();
@@ -4548,8 +4878,8 @@ unlockAudio();
 void hx_player_clear_mutes_and_solos(void)
 {
 lockAudio();
-memset(runtime.muted, 0, sizeof(runtime.muted));
-memset(runtime.soloed, 0, sizeof(runtime.soloed));
+memset(runtime.playback.muted, 0, sizeof(runtime.playback.muted));
+memset(runtime.playback.soloed, 0, sizeof(runtime.playback.soloed));
 apply_channel_modes_locked();
 publish_snapshot_locked();
 unlockAudio();
@@ -4560,8 +4890,7 @@ void hx_player_set_master_volume(unsigned volume)
 if (volume > 100)
 volume = 100;
 lockAudio();
-runtime.master_volume = (uint16_t)volume;
-set_audio_amp(volume);
+runtime.playback.master_volume = (uint16_t)volume;
 publish_snapshot_locked();
 unlockAudio();
 }
@@ -4571,17 +4900,253 @@ void hx_player_set_volume_boost(unsigned volume_boost)
 if (volume_boost > 200)
 volume_boost = 200;
 lockAudio();
-runtime.volume_boost = (uint16_t)volume_boost;
+runtime.playback.volume_boost = (uint16_t)volume_boost;
 publish_snapshot_locked();
 unlockAudio();
+}
+
+static bool write_export_frame(HxExportJob *job, HxMp4Encoder *encoder,
+const HxPlaybackSnapshot *snapshot, uint64_t frame, const int16_t *audio_samples,
+unsigned audio_frames)
+{
+const uint32_t *pixels;
+int progress;
+if (WaitForSingleObject(job->cancelled, 0) == WAIT_OBJECT_0)
+return false;
+pixels = render_export_display(job->display, job->track->module, snapshot, frame);
+if (!hx_mp4_encoder_video(encoder, pixels) ||
+!hx_mp4_encoder_audio(encoder, audio_samples, audio_frames))
+return false;
+progress = (int)((frame + 1) * 100.0 / job->total_frames);
+InterlockedExchange(&job->progress, progress < 99 ? progress : 99);
+return true;
+}
+
+static bool write_export_hold(HxExportJob *job, HxMp4Encoder *encoder,
+HxPlaybackState *playback, uint64_t *frame)
+{
+const int16_t silence[HX_EXPORT_FRAME_SAMPLES * 2] = {0};
+HxPlaybackSnapshot snapshot;
+unsigned i;
+for (i = 0; i < HX_EXPORT_HOLD_FRAMES; ++i) {
+update_mix_visual(playback, NULL, 0);
+fill_playback_snapshot(playback, job->track->module, &snapshot);
+if (!write_export_frame(job, encoder, &snapshot, (*frame)++, silence, HX_EXPORT_FRAME_SAMPLES))
+return false;
+}
+return true;
+}
+
+static bool write_export_playthrough(HxExportJob *job, HxMp4Encoder *encoder,
+HxPlaybackState *playback, HxMp4Timeline *timeline, uint64_t *frame)
+{
+HxMp4TimelineResult result;
+int16_t audio_samples[HX_EXPORT_FRAME_SAMPLES * 2];
+startPlayingLocked(PLAYMODE_SONG, 0);
+for (;;) {
+HxPlaybackSnapshot snapshot;
+unsigned position = 0;
+result = prepare_audio_tick(playback, timeline);
+if (result != HX_MP4_TIMELINE_CONTINUE)
+break;
+
+
+fill_playback_snapshot(playback, job->track->module, &snapshot);
+while (position < HX_EXPORT_FRAME_SAMPLES && result == HX_MP4_TIMELINE_CONTINUE) {
+unsigned count = HX_EXPORT_FRAME_SAMPLES - position;
+if (count > HX_AUDIO_FRAMES)
+count = HX_AUDIO_FRAMES;
+position += render_mix(playback, audio_samples + position * 2, count, timeline, &result);
+}
+if (result == HX_MP4_TIMELINE_NO_MEMORY)
+break;
+if (!write_export_frame(job, encoder, &snapshot, (*frame)++, audio_samples, position))
+return false;
+if (result == HX_MP4_TIMELINE_END)
+break;
+}
+if (result == HX_MP4_TIMELINE_NO_MEMORY) {
+runtime_set_error(job->error, 512, L"Not enough memory to track the XM arrangement during export.");
+return false;
+}
+return true;
+}
+
+static bool count_export_frames(HxExportJob *job, HxPlaybackState *playback)
+{
+HxMp4Timeline timeline = {0};
+HxMp4TimelineResult result = HX_MP4_TIMELINE_CONTINUE;
+uint64_t samples = 0;
+startPlayingLocked(PLAYMODE_SONG, 0);
+
+while (WaitForSingleObject(job->cancelled, 0) != WAIT_OBJECT_0) {
+result = prepare_audio_tick(playback, &timeline);
+if (result != HX_MP4_TIMELINE_CONTINUE)
+break;
+samples += (unsigned)HX_FT2.audio.tickSampleCounter;
+HX_FT2.audio.tickSampleCounter = 0;
+}
+hx_mp4_timeline_free(&timeline);
+if (result == HX_MP4_TIMELINE_NO_MEMORY)
+runtime_set_error(job->error, 512, L"Not enough memory to track the XM arrangement during export.");
+if (result != HX_MP4_TIMELINE_END)
+return false;
+job->total_frames = 2 * HX_EXPORT_HOLD_FRAMES + samples / HX_EXPORT_FRAME_SAMPLES +
+(samples % HX_EXPORT_FRAME_SAMPLES != 0);
+return true;
+}
+
+static DWORD WINAPI export_worker(void *parameter)
+{
+HxExportJob *job = parameter;
+HxMp4Encoder encoder = {0};
+HxMp4Timeline timeline = {0};
+HxFt2State decoder = {0};
+HxPlaybackState playback = {0};
+float left[HX_AUDIO_FRAMES] = {0}, right[HX_AUDIO_FRAMES] = {0};
+HANDLE waits[] = {job->cancelled, job->track->normalization_ready};
+uint64_t frame = 0;
+DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+if (wait != WAIT_OBJECT_0 + 1) {
+if (wait != WAIT_OBJECT_0)
+runtime_set_error(job->error, 512, L"Could not wait for XM normalization.");
+goto done;
+}
+export_playback = &playback;
+init_private_decoder(&decoder, job->track, left, right);
+if (!count_export_frames(job, &playback))
+goto done;
+memset(&decoder, 0, sizeof(decoder));
+memset(&playback, 0, sizeof(playback));
+playback.master_volume = 100;
+playback.normalization_gain = job->track->normalization_gain;
+init_private_decoder(&decoder, job->track, left, right);
+if (!hx_mp4_encoder_open(&encoder, job->path, job->cancelled, job->error, 512))
+goto done;
+InterlockedExchange(&job->progress, 0);
+if (write_export_hold(job, &encoder, &playback, &frame) &&
+write_export_playthrough(job, &encoder, &playback, &timeline, &frame)) {
+
+playback.end_pending = true;
+advance_audio_tick(&playback.end_pending, false, playback.trigger_serial);
+if (write_export_hold(job, &encoder, &playback, &frame)) {
+InterlockedExchange(&job->progress, HX_EXPORT_FINALIZING);
+job->completed = hx_mp4_encoder_finish(&encoder, job->error, 512);
+}
+}
+if (job->error[0] == L'\0' && encoder.write_error != ERROR_SUCCESS &&
+WaitForSingleObject(job->cancelled, 0) != WAIT_OBJECT_0)
+(void)hx_mp4_encoder_finish(&encoder, job->error, 512);
+
+done:
+hx_ft2_thread_state = NULL;
+export_playback = NULL;
+hx_mp4_timeline_free(&timeline);
+hx_mp4_encoder_close(&encoder);
+if (job->notify_window != NULL && WaitForSingleObject(job->cancelled, 0) != WAIT_OBJECT_0)
+(void)PostMessageW(job->notify_window, WM_EXPORT_FINISHED, 0, 0);
+return 0;
+}
+
+static void free_export_job(HxExportJob *job)
+{
+if (job->thread != NULL)
+CloseHandle(job->thread);
+if (job->cancelled != NULL)
+CloseHandle(job->cancelled);
+destroy_export_display(job->display);
+release_track(job->track);
+free(job);
+}
+
+bool hx_player_export_busy(void)
+{
+return runtime.export_job != NULL;
+}
+
+static int hx_player_export_progress(void)
+{
+HxExportJob *job = runtime.export_job;
+return job != NULL ? (int)InterlockedCompareExchange(&job->progress, 0, 0) : HX_EXPORT_INACTIVE;
+}
+
+bool hx_player_export(const wchar_t *path, wchar_t *error, size_t count)
+{
+HxExportJob *job;
+size_t length = path != NULL ? wcslen(path) : 0;
+if (runtime.track == NULL || runtime.export_job != NULL) {
+runtime_set_error(error, count, L"Load an XM and wait for any active export to finish.");
+return false;
+}
+if (length == 0 || length >= sizeof(job->path) / sizeof(job->path[0])) {
+runtime_set_error(error, count, L"The MP4 destination path is invalid.");
+return false;
+}
+job = calloc(1, sizeof(*job));
+if (job == NULL) {
+runtime_set_error(error, count, L"Not enough memory to start the MP4 export.");
+return false;
+}
+wmemcpy(job->path, path, length + 1);
+job->display = create_export_display();
+job->cancelled = CreateEventW(NULL, TRUE, FALSE, NULL);
+job->notify_window = runtime.notify_window;
+job->progress = HX_EXPORT_PREPARING;
+if (job->display == NULL || job->cancelled == NULL) {
+runtime_set_error(error, count, L"Could not allocate the MP4 export renderer.");
+free_export_job(job);
+return false;
+}
+job->track = runtime.track;
+InterlockedIncrement(&job->track->references);
+job->thread = CreateThread(NULL, 0, export_worker, job, 0, NULL);
+if (job->thread == NULL) {
+runtime_set_error(error, count, L"Could not start the MP4 export worker.");
+free_export_job(job);
+return false;
+}
+runtime.export_job = job;
+return true;
+}
+
+void hx_player_export_finish(void)
+{
+HxExportJob *job = runtime.export_job;
+wchar_t error[512];
+bool completed;
+if (job == NULL)
+return;
+(void)WaitForSingleObject(job->thread, INFINITE);
+memcpy(error, job->error, sizeof(error));
+completed = job->completed;
+runtime.export_job = NULL;
+free_export_job(job);
+if (error[0] != L'\0')
+MessageBoxW(runtime.notify_window, error, L"HyperXMPlayer - MP4 export error", MB_OK | MB_ICONERROR);
+else if (completed && runtime.notify_window != NULL)
+MessageBoxW(runtime.notify_window, L"MP4 export is complete.", L"MP4 Export", MB_OK | MB_ICONINFORMATION);
+}
+
+static void cancel_export(void)
+{
+HxExportJob *job = runtime.export_job;
+if (job == NULL)
+return;
+SetEvent(job->cancelled);
+(void)WaitForSingleObject(job->thread, INFINITE);
+runtime.export_job = NULL;
+free_export_job(job);
 }
 
 
 void resetPlaybackTime(void)
 {
-song.playbackSeconds = 0;
-song.playbackSecondsFrac = 0;
-runtime.elapsed_frames = 0;
+HX_FT2.song.playbackSeconds = 0;
+HX_FT2.song.playbackSecondsFrac = 0;
+if (export_playback != NULL)
+export_playback->elapsed_frames = 0;
+else if (hx_ft2_thread_state == NULL)
+runtime.playback.elapsed_frames = 0;
 }
 void freeWindowedSincTables(void) { }
 void showErrorMsgBox(const char *fmt, ...) { (void)fmt; }
@@ -4703,7 +5268,14 @@ HxStarfield background_stars;
 uint32_t random_state;
 } HxVisualizerState;
 
-static HxVisualizerState visualizers;
+static HxVisualizerState live_visualizers;
+static _Thread_local HxVisualizerState *render_visualizers;
+#define visualizers (*(render_visualizers != NULL ? render_visualizers : &live_visualizers))
+
+struct HxExportDisplay {
+AppState player;
+HxVisualizerState effects;
+};
 
 static float clamp_f(float value, float low, float high)
 {
@@ -5625,4 +6197,51 @@ if (text == NULL || count == 0)
 return;
 (void)snprintf(text, count, "%s", visualizers.sample_label);
 text[count - 1] = '\0';
+}
+
+static HxExportDisplay *create_export_display(void)
+{
+HxExportDisplay *display = calloc(1, sizeof(*display));
+if (display == NULL)
+return NULL;
+display->player.back.pixels = malloc((size_t)HX_BORDERLESS_WIDTH *
+HX_BORDERLESS_HEIGHT * sizeof(*display->player.back.pixels));
+if (display->player.back.pixels == NULL) {
+free(display);
+return NULL;
+}
+display->player.back.width = HX_BORDERLESS_WIDTH;
+display->player.back.height = HX_BORDERLESS_HEIGHT;
+display->player.dpi = live_app.dpi != 0 ? live_app.dpi : 96;
+display->player.font = live_app.font;
+display->player.logo_pixels = live_app.logo_pixels;
+display->player.logo_width = live_app.logo_width;
+display->player.logo_height = live_app.logo_height;
+display->player.focused_channel = live_app.focused_channel;
+display->player.panel_scroll = live_app.panel_scroll;
+display->effects.random_state = 0xA341316Cu;
+display->effects.agc_gain = 1.0f;
+initialize_pattern_field_metrics();
+return display;
+}
+
+static const uint32_t *render_export_display(HxExportDisplay *display,
+const HxModule *module, const HxPlaybackSnapshot *snapshot, uint64_t frame_number)
+{
+
+ULONGLONG now = 1 + frame_number * 1000 / HX_EXPORT_FPS;
+render_app = &display->player;
+render_visualizers = &display->effects;
+render_player_display(module, snapshot, now, true);
+render_visualizers = NULL;
+render_app = NULL;
+return display->player.back.pixels;
+}
+
+static void destroy_export_display(HxExportDisplay *display)
+{
+if (display == NULL)
+return;
+free(display->player.back.pixels);
+free(display);
 }

@@ -8,31 +8,31 @@
 #include "ft2_mix.h"
 #include "ft2_mix_macros.h"
 
-/*
-** ------------ 32-bit floating-point audio channel mixer ------------
-**       (Note: Mixing macros can be found in ft2_mix_macros.h)
-**
-** Specifications:
-** - Interpolation: None, 2-tap linear, 4-tap cubic spline, 8-tap/16-tap windowed-sinc
-** - FT2-styled linear volume ramping (can be turned off)
-** - 32.32 fixed-point precision for resampling delta/position
-** - 32-bit floating-point precision for mixing and interpolation
-**
-** This file has separate routines for EVERY possible sampling variation:
-** Interpolation type, volume ramp on/off, 8-bit/16-bit sample, loop type.
-**
-** Every voice has a function pointer set to the according mixing routine on
-** sample trigger (from replayer, but set in audio thread), using a function
-** pointer look-up table. All voices & pointers are always thread-safely cleared
-** when changing any of the above attributes from the GUI, to prevent possible
-** thread-related issues.
-**
-** -----------------------------------------------------------------------------
-*/
 
-/* ----------------------------------------------------------------------- */
-/*                          8-BIT MIXING ROUTINES                          */
-/* ----------------------------------------------------------------------- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 static void mix8bNoLoop(voice_t *v, uint32_t bufferPos, uint32_t numSamples)
 {
@@ -175,7 +175,7 @@ static void mix8bLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32_t numSamples
 		LIMIT_MIX_NUM
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -219,7 +219,7 @@ static void mix8bPingpongLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32_t nu
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -385,7 +385,7 @@ static void mix8bLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint32_t numSample
 		LIMIT_MIX_NUM
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -429,7 +429,7 @@ static void mix8bPingpongLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint32_t n
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -503,7 +503,7 @@ static void mix8bLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t numSamples)
 		LIMIT_MIX_NUM
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -547,7 +547,7 @@ static void mix8bPingpongLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t num
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -731,7 +731,7 @@ static void mix8bRampLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32_t numSam
 		LIMIT_MIX_NUM_RAMP
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -780,7 +780,7 @@ static void mix8bRampPingpongLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32_
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -967,7 +967,7 @@ static void mix8bRampLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint32_t numSa
 		LIMIT_MIX_NUM_RAMP
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1016,7 +1016,7 @@ static void mix8bRampPingpongLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint32
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1099,7 +1099,7 @@ static void mix8bRampLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t numSamp
 		LIMIT_MIX_NUM_RAMP
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1148,7 +1148,7 @@ static void mix8bRampPingpongLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1175,9 +1175,9 @@ static void mix8bRampPingpongLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t
 	SET_BACK_MIXER_POS
 }
 
-/* ----------------------------------------------------------------------- */
-/*                          16-BIT MIXING ROUTINES                         */
-/* ----------------------------------------------------------------------- */
+
+
+
 
 static void mix16bNoLoop(voice_t *v, uint32_t bufferPos, uint32_t numSamples)
 {
@@ -1321,7 +1321,7 @@ static void mix16bLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32_t numSample
 		LIMIT_MIX_NUM
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1365,7 +1365,7 @@ static void mix16bPingpongLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32_t n
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1531,7 +1531,7 @@ static void mix16bLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint32_t numSampl
 		LIMIT_MIX_NUM
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1575,7 +1575,7 @@ static void mix16bPingpongLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint32_t 
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1649,7 +1649,7 @@ static void mix16bLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t numSamples
 		LIMIT_MIX_NUM
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1693,7 +1693,7 @@ static void mix16bPingpongLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t nu
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1877,7 +1877,7 @@ static void mix16bRampLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32_t numSa
 		LIMIT_MIX_NUM_RAMP
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -1926,7 +1926,7 @@ static void mix16bRampPingpongLoopS8Intrp(voice_t *v, uint32_t bufferPos, uint32
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -2113,7 +2113,7 @@ static void mix16bRampLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint32_t numS
 		LIMIT_MIX_NUM_RAMP
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -2162,7 +2162,7 @@ static void mix16bRampPingpongLoopS16Intrp(voice_t *v, uint32_t bufferPos, uint3
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -2245,7 +2245,7 @@ static void mix16bRampLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_t numSam
 		LIMIT_MIX_NUM_RAMP
 		samplesLeft -= samplesToMix;
 
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -2294,7 +2294,7 @@ static void mix16bRampPingpongLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_
 		samplesLeft -= samplesToMix;
 
 		START_PINGPONG
-		if (v->hasLooped) // the negative interpolation taps need a special case after the sample has looped once
+		if (v->hasLooped)
 		{
 			for (i = 0; i < samplesToMix; i++)
 			{
@@ -2321,13 +2321,13 @@ static void mix16bRampPingpongLoopCIntrp(voice_t *v, uint32_t bufferPos, uint32_
 	SET_BACK_MIXER_POS
 }
 
-// -----------------------------------------------------------------------
+
 
 const mixFunc mixFuncTab[] =
 {
-	// no volume ramping
 
-	// 8-bit
+
+
 	(mixFunc)mix8bNoLoop,
 	(mixFunc)mix8bLoop,
 	(mixFunc)mix8bPingpongLoop,
@@ -2344,7 +2344,7 @@ const mixFunc mixFuncTab[] =
 	(mixFunc)mix8bLoopCIntrp,
 	(mixFunc)mix8bPingpongLoopCIntrp,
 
-	// 16-bit
+
 	(mixFunc)mix16bNoLoop,
 	(mixFunc)mix16bLoop,
 	(mixFunc)mix16bPingpongLoop,
@@ -2361,9 +2361,9 @@ const mixFunc mixFuncTab[] =
 	(mixFunc)mix16bLoopCIntrp,
 	(mixFunc)mix16bPingpongLoopCIntrp,
 
-	// volume ramping
 
-	// 8-bit
+
+
 	(mixFunc)mix8bRampNoLoop,
 	(mixFunc)mix8bRampLoop,
 	(mixFunc)mix8bRampPingpongLoop,
@@ -2380,7 +2380,7 @@ const mixFunc mixFuncTab[] =
 	(mixFunc)mix8bRampLoopCIntrp,
 	(mixFunc)mix8bRampPingpongLoopCIntrp,
 
-	// 16-bit
+
 	(mixFunc)mix16bRampNoLoop,
 	(mixFunc)mix16bRampLoop,
 	(mixFunc)mix16bRampPingpongLoop,

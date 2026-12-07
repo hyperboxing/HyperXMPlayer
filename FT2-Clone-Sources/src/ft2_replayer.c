@@ -1,11 +1,11 @@
-/*
-** C port of FT2 replayer
-**
-** Some stuff is done differently, but the outcome is the same
-** (except for volume and mixer deltas being calculated with higher precision).
-*/
 
-// for finding memory leaks in debug mode with Visual Studio
+
+
+
+
+
+
+
 #if defined _DEBUG && defined _MSC_VER
 #include <crtdbg.h>
 #endif
@@ -33,17 +33,45 @@
 #include "mixer/ft2_windowed_sinc.h"
 #endif
 
-static uint32_t logTab[4*12*16], frequencyMulFactor, frequencyDivFactor;
-static uint64_t songTickDuration52fp[(MAX_BPM-MIN_BPM)+1];
-static double dDeltaMul, dScopeDeltaMul, dScopeDrawDeltaMul;
-static bool bxxOverflow;
-static note_t nilPatternLine[MAX_CHANNELS];
-
 typedef void (*volColumnEfxRoutine)(channel_t *ch);
 typedef void (*volColumnEfxRoutine2)(channel_t *ch, uint8_t *volColumnData);
 typedef void (*efxRoutine)(channel_t *ch, uint8_t param);
 
-// globally accessed
+#ifdef HYPERXMPLAYER_STANDALONE
+
+#define audio HX_FT2.audio
+#define editor HX_FT2.editor
+#define ui HX_FT2.ui
+#define cursor HX_FT2.cursor
+#define config HX_FT2.config
+#define hpcFreq HX_FT2.hpcFreq
+#define lastChInstr HX_FT2.lastChInstr
+#define playMode HX_FT2.playMode
+#define songPlaying HX_FT2.songPlaying
+#define audioPaused HX_FT2.audioPaused
+#define musicPaused HX_FT2.musicPaused
+#define replayerBusy HX_FT2.replayerBusy
+#define note2PeriodLUT HX_FT2.note2PeriodLUT
+#define patternNumRows HX_FT2.patternNumRows
+#define channel HX_FT2.channel
+#define song HX_FT2.song
+#define replayerInstruments HX_FT2.instr
+#define pattern HX_FT2.pattern
+#define logTab HX_FT2.logTab
+#define frequencyMulFactor HX_FT2.frequencyMulFactor
+#define frequencyDivFactor HX_FT2.frequencyDivFactor
+#define songTickDuration52fp HX_FT2.songTickDuration52fp
+#define dDeltaMul HX_FT2.dDeltaMul
+#define dScopeDeltaMul HX_FT2.dScopeDeltaMul
+#define dScopeDrawDeltaMul HX_FT2.dScopeDrawDeltaMul
+#define bxxOverflow HX_FT2.bxxOverflow
+#else
+static uint32_t logTab[4*12*16], frequencyMulFactor, frequencyDivFactor;
+static uint64_t songTickDuration52fp[(MAX_BPM-MIN_BPM)+1];
+static double dDeltaMul, dScopeDeltaMul, dScopeDrawDeltaMul;
+static bool bxxOverflow;
+
+
 int8_t playMode = 0;
 bool songPlaying = false, audioPaused = false, musicPaused = false;
 volatile bool replayerBusy = false;
@@ -53,9 +81,12 @@ channel_t channel[MAX_CHANNELS];
 song_t song;
 instr_t *instr[128+4];
 note_t *pattern[MAX_PATTERNS];
-// ----------------------------------
+#define replayerInstruments instr
+#endif
 
-void fixString(char *str, int32_t lastChrPos) // removes leading spaces and 0x1A chars
+static const note_t nilPatternLine[MAX_CHANNELS];
+
+void fixString(char *str, int32_t lastChrPos)
 {
 	for (int32_t i = lastChrPos; i >= 0; i--)
 	{
@@ -75,9 +106,9 @@ void fixSongName(void)
 void fixInstrAndSampleNames(int16_t insNum)
 {
 	fixString(song.instrName[insNum], 21);
-	if (instr[insNum] != NULL)
+	if (replayerInstruments[insNum] != NULL)
 	{
-		sample_t *s = instr[insNum]->smp;
+		sample_t *s = replayerInstruments[insNum]->smp;
 		for (int32_t i = 0; i < MAX_SMP_PER_INST; i++, s++)
 			fixString(s->name, 21);
 	}
@@ -89,6 +120,9 @@ void resetReplayerState(void)
 	song.posJumpFlag = false;
 	song.pBreakPos = 0;
 	song.pBreakFlag = false;
+#ifdef HYPERXMPLAYER_STANDALONE
+	bxxOverflow = false;
+#endif
 
 	channel_t *ch = channel;
 	for (int32_t i = 0; i < song.numChannels; i++, ch++)
@@ -97,7 +131,7 @@ void resetReplayerState(void)
 		ch->patternLoopCounter = 0;
 	}
 	
-	// reset global volume (if song was playing)
+
 	if (songPlaying)
 	{
 		song.globalVolume = 64;
@@ -119,13 +153,13 @@ void resetChannels(void)
 	channel_t *ch = channel;
 	for (int32_t i = 0; i < MAX_CHANNELS; i++, ch++)
 	{
-		ch->instrPtr = instr[0];
+		ch->instrPtr = replayerInstruments[0];
 		ch->status = CS_UPDATE_VOL;
 		ch->oldPan = 128;
 		ch->outPan = 128;
 		ch->finalPan = 128;
 
-		ch->channelOff = editor.channelMuted[i]; // set channel mute flag from global mute flag
+		ch->channelOff = editor.channelMuted[i];
 	}
 
 	if (audioWasntLocked)
@@ -146,13 +180,13 @@ void removeSongModifiedFlag(void)
 
 void setSampleC4Hz(sample_t *s, double dC4Hz)
 {
-	/* Sets a sample's relative note and finetune according to input C-4 rate.
-	**
-	** Note:
-	** This algorithm uses only 5 finetune bits (like FT2's replayer)
-	** so that the resulting finetune is the same when loading it in a
-	** tracker that *does* support the full 8 finetune bits.
-	*/
+
+
+
+
+
+
+
 
 	if (dC4Hz <= 0.0)
 		dC4Hz = 44100.0;
@@ -160,10 +194,10 @@ void setSampleC4Hz(sample_t *s, double dC4Hz)
 	const double dC4PeriodOffset = (NOTE_C4 * 16) + 16;
 	int32_t note = (int32_t)round(dC4PeriodOffset + (log2(dC4Hz / C4_FREQ) * (12.0 * 16.0)));
 
-	// Hi-limit is A#9 at highest finetune. B-9 is bugged in FT2, don't include it.
+
 	note = CLAMP(note, 0, (10 * 12 * 16) - 1);
 
-	s->finetune = ((note & 31) - 16) << 3; // 0..31 -> -128..120 (scale back to 8 bits)
+	s->finetune = ((note & 31) - 16) << 3;
 	s->relativeNote = (int8_t)(((note & ~31) >> 4) - NOTE_C4);
 }
 
@@ -182,7 +216,7 @@ void setPatternLen(uint16_t pattNum, int16_t numRows)
 	if (pattern[pattNum] != NULL)
 		killPatternIfUnused(pattNum);
 
-	// non-FT2 security
+
 	song.pattDelTime = 0;
 	song.pattDelTime2 = 0;
 	song.pBreakFlag = false;
@@ -207,18 +241,18 @@ void setPatternLen(uint16_t pattNum, int16_t numRows)
 
 int16_t getUsedSamples(int16_t smpNum)
 {
-	if (instr[smpNum] == NULL)
+	if (replayerInstruments[smpNum] == NULL)
 		return 0;
 
-	instr_t *ins = instr[smpNum];
+	instr_t *ins = replayerInstruments[smpNum];
 
 	int16_t i = 16 - 1;
 	while (i >= 0 && ins->smp[i].dataPtr == NULL && ins->smp[i].name[0] == '\0')
 		i--;
 
-	/* Yes, 'i' can be -1 here, and will be set to at least 0
-	** because of ins->ta values. Possibly an FT2 bug...
-	*/
+
+
+
 	for (int16_t j = 0; j < 96; j++)
 	{
 		if (ins->note2SampleLUT[j] > i)
@@ -230,28 +264,28 @@ int16_t getUsedSamples(int16_t smpNum)
 
 int16_t getRealUsedSamples(int16_t smpNum)
 {
-	if (instr[smpNum] == NULL)
+	if (replayerInstruments[smpNum] == NULL)
 		return 0;
 
 	int8_t i = 16 - 1;
-	while (i >= 0 && instr[smpNum]->smp[i].dataPtr == NULL)
+	while (i >= 0 && replayerInstruments[smpNum]->smp[i].dataPtr == NULL)
 		i--;
 
 	return i+1;
 }
 
-static int32_t period2Ft2Delta(uint32_t period) // returns a 16.16fp value at 44000Hz (max FT2 mix rate for SB16)
+static int32_t period2Ft2Delta(uint32_t period)
 {
 	uint32_t ft2Delta;
 
-	period &= 0xFFFF; // just in case (actual period range is 0..65535)
+	period &= 0xFFFF;
 
 	if (period == 0)
-		return 0; // in FT2, a period of 0 results in 0Hz
+		return 0;
 
 	if (audio.linearPeriodsFlag)
 	{
-		const uint32_t invPeriod = ((12 * 192 * 4) - period) & 0xFFFF; // mask needed for FT2 period overflow quirk
+		const uint32_t invPeriod = ((12 * 192 * 4) - period) & 0xFFFF;
 
 		const uint32_t quotient  = invPeriod / (12 * 16 * 4);
 		const uint32_t remainder = invPeriod % (12 * 16 * 4);
@@ -286,11 +320,11 @@ int32_t period2ScopeDrawDelta(uint32_t period)
 	return (int32_t)((ft2Delta * dScopeDrawDeltaMul) + 0.5);
 }
 
-// returns nominal FT2 C-4 voice rate (depending on finetune, relativeNote and linear/Amiga period mode)
+
 int32_t getSampleC4Hz(sample_t *s)
 {
 	int32_t note = NOTE_C4 + s->relativeNote;
-	if (note < 0 || note >= (10*12)-1) // also returns 0 for B-9 (note is bugged in FT2)
+	if (note < 0 || note >= (10*12)-1)
 		return 0;
 
 	const int32_t C4Period = (note << 4) + (((int8_t)s->finetune >> 3) + 16);
@@ -331,11 +365,11 @@ void setLinearPeriods(bool linearPeriodsFlag)
 
 	if (ui.configScreenShown && editor.currConfigScreen == CONFIG_SCREEN_AUDIO)
 	{
-		// update "frequency slides" radiobutton, if it's shown
+
 		setConfigAudioRadioButtonStates();
 	}
 
-	// update mid-C freq. in instr. editor (it can differ between Amiga/linear)
+
 	if (ui.instEditorShown)
 		drawSampleC4Hz();
 }
@@ -351,18 +385,18 @@ void resetVolumes(channel_t *ch)
 
 void triggerInstrument(channel_t *ch)
 {
-	// reset vibrato pos
+
 	if (!(ch->vibTremCtrl & 0x04))
 		ch->vibratoPos = 0;
 
-	/* In original FT2, if the sixth bit of "ch->vibTremCtrl" is set
-	** (from effect E7x where x is $4..$7 or $C..$F) and you trigger a note,
-	** the replayer interrupt will freeze / lock up. This is because of a
-	** label bug in the original code, causing it to jump back to itself
-	** indefinitely.
-	*/
 
-	// safely reset tremolo position ;)
+
+
+
+
+
+
+
 	if (!(ch->vibTremCtrl & 0x40))
 		ch->tremoloPos = 0;
 
@@ -371,29 +405,29 @@ void triggerInstrument(channel_t *ch)
 	ch->keyOff = false;
 
 	instr_t *ins = ch->instrPtr;
-	if (ins != NULL) // just in case
+	if (ins != NULL)
 	{
-		// reset volume envelope
+
 		if (ins->volEnvFlags & ENV_ENABLED)
 		{
-			ch->volEnvTick = 65535; // will be increased to 0 on envelope handling
+			ch->volEnvTick = 65535;
 			ch->volEnvPos = 0;
 		}
 
-		// reset panning envelope
+
 		if (ins->panEnvFlags & ENV_ENABLED)
 		{
-			ch->panEnvTick = 65535; // will be increased to 0 on envelope handling
+			ch->panEnvTick = 65535;
 			ch->panEnvPos = 0;
 		}
 
-		// reset fadeout
+
 		ch->fadeoutSpeed = ins->fadeout;
 
-		// final fadeout range is in fact 0..32768, and not 0..65536 like the XM format doc says
+
 		ch->fadeoutVol = 32768;
 
-		// reset auto-vibrato
+
 		if (ins->autoVibDepth > 0)
 		{
 			ch->autoVibPos = 0;
@@ -431,7 +465,7 @@ void keyOff(channel_t *ch)
 		ch->status |= CS_UPDATE_VOL + CS_USE_QUICK_VOLRAMP;
 	}
 
-	if (!(ins->panEnvFlags & ENV_ENABLED)) // FT2 logic bug!
+	if (!(ins->panEnvFlags & ENV_ENABLED))
 	{
 		if (ch->panEnvTick >= (uint16_t)ins->panEnvPoints[ch->panEnvPos][0])
 			ch->panEnvTick = ins->panEnvPoints[ch->panEnvPos][0] - 1;
@@ -448,18 +482,18 @@ void calcReplayerVars(int32_t referenceFt2AudioFreq, int32_t audioFreq)
 #define FT2_MID_C_RATE 8363
 #define FT2_MID_C_AMIGA_PERIOD 1712
 
-	/* referenceFt2AudioFreq is the reference FT2 audio output rate.
-	** 44000Hz for tracker in live mode (matches FT2+SB16 at max rate)
-	** and actual WAV render rate (up to 48kHz) for WAV render mode.
-	*/
 
-	// max rate possible in FT2 (WAV render mode)
+
+
+
+
+
 	if (referenceFt2AudioFreq > 48000)
 		referenceFt2AudioFreq = 48000;
 	
 	const double dRefFreq = referenceFt2AudioFreq;
 
-	// "Boy, what a mess."
+
 	frequencyMulFactor = (uint32_t)round(256.0 * FT2_MIX_FRAC_SCALE / dRefFreq * FT2_MID_C_RATE);
 	frequencyDivFactor = (uint32_t)round(FT2_MIX_FRAC_SCALE * FT2_MID_C_AMIGA_PERIOD / dRefFreq * FT2_MID_C_RATE);
 	dScopeDeltaMul = ((SCOPE_FRAC_SCALE / (double)FT2_MIX_FRAC_SCALE) * dRefFreq) / SCOPE_HZ;
@@ -475,11 +509,11 @@ void calcReplayerVars(int32_t referenceFt2AudioFreq, int32_t audioFreq)
 		double dFt2BPMHz;
 		if (config.specialFlags2 & PRECISE_BPM)
 		{
-			dFt2BPMHz = bpm / 2.5; // what you see is what you get ;)
+			dFt2BPMHz = bpm / 2.5;
 		}
 		else
 		{
-			// use same lower BPM precision as FT2 w/ SB16 at 44000Hz (max rate)
+
 			const int32_t ft2SamplesPerTick = ((referenceFt2AudioFreq << 1) + (referenceFt2AudioFreq >> 1)) / bpm;
 			dFt2BPMHz = referenceFt2AudioFreq / (double)ft2SamplesPerTick;
 		}
@@ -487,7 +521,7 @@ void calcReplayerVars(int32_t referenceFt2AudioFreq, int32_t audioFreq)
 		const double dSamplesPerTick = audioFreq / dFt2BPMHz;
 		double dSamplesPerTickInt, dSamplesPerTickFrac = modf(dSamplesPerTick, &dSamplesPerTickInt);
 
-		// for performance counter (syncing visuals to audio)
+
 		double dTickTime = (double)hpcFreq.freq64 / dFt2BPMHz;
 		double dTickTimeInt, dTickTimeFrac = modf(dTickTime, &dTickTimeInt);
 
@@ -500,7 +534,7 @@ void calcReplayerVars(int32_t referenceFt2AudioFreq, int32_t audioFreq)
 	}
 }
 
-// for piano in Instr. Ed. (values outside 0..95 can and will happen)
+
 int32_t getPianoKey(int32_t period, int8_t finetune, int8_t relativeNote)
 {
 	if (audio.linearPeriodsFlag)
@@ -512,12 +546,12 @@ int32_t getPianoKey(int32_t period, int8_t finetune, int8_t relativeNote)
 	}
 	else
 	{
-		// amiga periods, requires slower method (binary search in amiga period LUT)
+
 
 		if (period > amigaPeriodLUT[0])
-			return -1; // outside left piano edge
+			return -1;
 
-		finetune = ((int8_t)finetune >> 3) + 16; // -128..127 -> 0..31
+		finetune = ((int8_t)finetune >> 3) + 16;
 
 		int32_t hiPeriod = 10*12*16;
 		int32_t loPeriod = 0;
@@ -548,48 +582,48 @@ void triggerNote(uint8_t note, uint8_t efx, uint8_t efxData, channel_t *ch)
 		return;
 	}
 
-	// If we came from effect Rxy (retrig), we didn't check note yet. Do it here.
+
 	if (note == 0)
 	{
 		note = ch->noteNum;
 		if (note == 0)
-			return; // if still no note, exit from routine
+			return;
 	}
 
 	ch->noteNum = note;
 
 	ASSERT(ch->instrNum <= 130);
-	instr_t *ins = instr[ch->instrNum];
+	instr_t *ins = replayerInstruments[ch->instrNum];
 	if (ins == NULL)
-		ins = instr[0]; // empty instruments use this placeholder instrument
+		ins = replayerInstruments[0];
 
 	ch->instrPtr = ins;
 	ch->mute = ins->mute;
 
-	if (note > 96) // non-FT2 sanity check
+	if (note > 96)
 		note = 96;
 
-	ch->smpNum = ins->note2SampleLUT[note-1] & 0xF; // FT2 doesn't mask here, but let's do it anyway
+	ch->smpNum = ins->note2SampleLUT[note-1] & 0xF;
 	sample_t *s = &ins->smp[ch->smpNum];
 
 	ch->smpPtr = s;
 	ch->relativeNote = s->relativeNote;
 
 	note += ch->relativeNote;
-	if (note >= 10*12) // unsigned check (also handles note < 0)
+	if (note >= 10*12)
 		return;
 
 	ch->oldVol = s->volume;
 	ch->oldPan = s->panning;
 
-	if (efx == 0xE && (efxData & 0xF0) == 0x50) // E5x (Set Finetune)
+	if (efx == 0xE && (efxData & 0xF0) == 0x50)
 		ch->finetune = ((efxData & 0x0F) * 16) - 128;
 	else
 		ch->finetune = s->finetune;
 
 	if (note != 0)
 	{
-		const uint16_t noteIndex = ((note-1) * 16) + (((int8_t)ch->finetune >> 3) + 16); // 0..1935
+		const uint16_t noteIndex = ((note-1) * 16) + (((int8_t)ch->finetune >> 3) + 16);
 
 		ASSERT(note2PeriodLUT != NULL);
 		ch->outPeriod = ch->realPeriod = note2PeriodLUT[noteIndex];
@@ -597,7 +631,7 @@ void triggerNote(uint8_t note, uint8_t efx, uint8_t efxData, channel_t *ch)
 
 	ch->status |= CF_UPDATE_PERIOD + CS_UPDATE_VOL + CS_UPDATE_PAN + CS_TRIGGER_VOICE + CS_USE_QUICK_VOLRAMP;
 
-	if (efx == 9) // 9xx (Set Sample Offset)
+	if (efx == 9)
 	{
 		if (efxData > 0)
 			ch->sampleOffset = ch->efxData;
@@ -606,7 +640,7 @@ void triggerNote(uint8_t note, uint8_t efx, uint8_t efxData, channel_t *ch)
 	}
 	else
 	{
-		ch->smpStartPos = 0; // no 9xx, reset sample offset
+		ch->smpStartPos = 0;
 	}
 }
 
@@ -644,7 +678,7 @@ static void finePitchSlideDown(channel_t *ch, uint8_t param)
 	ch->fPitchSlideDownSpeed = param;
 
 	ch->realPeriod += param * 4;
-	if ((int16_t)ch->realPeriod >= 32000) // FT2 bug, should've been unsigned comparison
+	if ((int16_t)ch->realPeriod >= 32000)
 		ch->realPeriod = 32000-1;
 
 	ch->outPeriod = ch->realPeriod;
@@ -718,7 +752,7 @@ static void fineVolFineDown(channel_t *ch, uint8_t param)
 
 static void noteCut0(channel_t *ch, uint8_t param)
 {
-	if (param == 0) // only a parameter of zero is handled here
+	if (param == 0)
 	{
 		ch->realVol = 0;
 		ch->outVol = 0;
@@ -736,22 +770,22 @@ static void patternDelay(channel_t *ch, uint8_t param)
 
 static const efxRoutine EJumpTab_TickZero[16] =
 {
-	dummy,              // 0
-	finePitchSlideUp,   // 1
-	finePitchSlideDown, // 2
-	setPortamentoCtrl,  // 3
-	setVibratoCtrl,     // 4
-	dummy,              // 5
-	patternLoop,        // 6
-	setTremoloCtrl,     // 7
-	dummy,              // 8
-	dummy,              // 9
-	fineVolSlideUp,     // A
-	fineVolFineDown,    // B
-	noteCut0,           // C
-	dummy,              // D
-	patternDelay,       // E
-	dummy               // F
+	dummy,
+	finePitchSlideUp,
+	finePitchSlideDown,
+	setPortamentoCtrl,
+	setVibratoCtrl,
+	dummy,
+	patternLoop,
+	setTremoloCtrl,
+	dummy,
+	dummy,
+	fineVolSlideUp,
+	fineVolFineDown,
+	noteCut0,
+	dummy,
+	patternDelay,
+	dummy
 };
 
 static void E_Effects_TickZero(channel_t *ch, uint8_t param)
@@ -759,7 +793,7 @@ static void E_Effects_TickZero(channel_t *ch, uint8_t param)
 	const uint8_t efx = param >> 4;
 	param &= 0x0F;
 
-	if (ch->channelOff) // channel is muted, only handle certain E effects
+	if (ch->channelOff)
 	{
 		if (efx == 0x6)
 			patternLoop(ch, param);
@@ -778,7 +812,7 @@ static void positionJump(channel_t *ch, uint8_t param)
 	{
 		const int16_t pos = (int16_t)param - 1;
 		if (pos < 0 || pos >= song.songLength)
-			bxxOverflow = true; // security fix not present in FT2...
+			bxxOverflow = true;
 		else
 			song.songPos = pos;
 	}
@@ -824,7 +858,7 @@ static void setGlobalVolume(channel_t *ch, uint8_t param)
 
 	song.globalVolume = param;
 
-	// update all voice volumes
+
 	channel_t *c = channel;
 	for (int32_t i = 0; i < song.numChannels; i++, c++)
 		c->status |= CS_UPDATE_VOL;
@@ -841,7 +875,7 @@ static void setEnvelopePos(channel_t *ch, uint8_t param)
 	instr_t *ins = ch->instrPtr;
 	ASSERT(ins != NULL);
 
-	// *** VOLUME ENVELOPE ***
+
 	if (ins->volEnvFlags & ENV_ENABLED)
 	{
 		ch->volEnvTick = param - 1;
@@ -860,7 +894,7 @@ static void setEnvelopePos(channel_t *ch, uint8_t param)
 					point--;
 
 					tick -= ins->volEnvPoints[point][0];
-					if (tick == 0) // FT2 doesn't test for <= 0 here
+					if (tick == 0)
 					{
 						envUpdate = false;
 						break;
@@ -913,8 +947,8 @@ static void setEnvelopePos(channel_t *ch, uint8_t param)
 		ch->volEnvPos = point;
 	}
 
-	// *** PANNING ENVELOPE ***
-	if (ins->volEnvFlags & ENV_SUSTAIN) // FT2 logic bug: should've been ins->panEnvFlags
+
+	if (ins->volEnvFlags & ENV_SUSTAIN)
 	{
 		ch->panEnvTick = param - 1;
 
@@ -932,7 +966,7 @@ static void setEnvelopePos(channel_t *ch, uint8_t param)
 					point--;
 
 					tick -= ins->panEnvPoints[point][0];
-					if (tick == 0) // FT2 doesn't test for <= 0 here
+					if (tick == 0)
 					{
 						envUpdate = false;
 						break;
@@ -988,45 +1022,45 @@ static void setEnvelopePos(channel_t *ch, uint8_t param)
 
 static const efxRoutine JumpTab_TickZero[36] =
 {
-	dummy,              // 0
-	dummy,              // 1
-	dummy,              // 2
-	dummy,              // 3
-	dummy,              // 4
-	dummy,              // 5
-	dummy,              // 6
-	dummy,              // 7
-	dummy,              // 8
-	dummy,              // 9
-	dummy,              // A
-	positionJump,       // B
-	dummy,              // C
-	patternBreak,       // D
-	E_Effects_TickZero, // E
-	setSpeed,           // F
-	setGlobalVolume,    // G
-	dummy,              // H
-	dummy,              // I
-	dummy,              // J
-	dummy,              // K
-	setEnvelopePos,     // L
-	dummy,              // M
-	dummy,              // N
-	dummy,              // O
-	dummy,              // P
-	dummy,              // Q
-	dummy,              // R
-	dummy,              // S
-	dummy,              // T
-	dummy,              // U
-	dummy,              // V
-	dummy,              // W
-	dummy,              // X
-	dummy,              // Y
-	dummy               // Z
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	positionJump,
+	dummy,
+	patternBreak,
+	E_Effects_TickZero,
+	setSpeed,
+	setGlobalVolume,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	setEnvelopePos,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy
 };
 
-static void handleMoreEffects_TickZero(channel_t *ch) // called even if channel is muted!
+static void handleMoreEffects_TickZero(channel_t *ch)
 {
 	if (ch->efx > 35)
 		return;
@@ -1034,9 +1068,9 @@ static void handleMoreEffects_TickZero(channel_t *ch) // called even if channel 
 	JumpTab_TickZero[ch->efx](ch, ch->efxData);
 }
 
-/* -- tick-zero volume column effects --
-** 2nd parameter is used for a volume column quirk with the Rxy effect (multiNoteRetrig)
-*/
+
+
+
 
 static void v_SetVibSpeed(channel_t *ch, uint8_t *volColumnData)
 {
@@ -1048,7 +1082,7 @@ static void v_SetVibSpeed(channel_t *ch, uint8_t *volColumnData)
 static void v_SetVolume(channel_t *ch, uint8_t *volColumnData)
 {
 	*volColumnData -= 16;
-	if (*volColumnData > 64) // unnecessary check, but keep it just in case...
+	if (*volColumnData > 64)
 		*volColumnData = 64;
 
 	ch->outVol = ch->realVol = *volColumnData;
@@ -1083,7 +1117,7 @@ static void v_SetPan(channel_t *ch, uint8_t *volColumnData)
 	ch->status |= CS_UPDATE_PAN;
 }
 
-// -- non-tick-zero volume column effects --
+
 
 static void v_VolSlideDown(channel_t *ch)
 {
@@ -1117,7 +1151,7 @@ static void v_Vibrato(channel_t *ch)
 static void v_PanSlideLeft(channel_t *ch)
 {
 	uint16_t tmp16 = ch->outPan + (uint8_t)(0 - (ch->volColumnVol & 0x0F));
-	if (tmp16 < 256) // includes an FT2 bug: pan-slide-left of 0 = set pan to 0
+	if (tmp16 < 256)
 		tmp16 = 0;
 
 	ch->outPan = (uint8_t)tmp16;
@@ -1136,7 +1170,7 @@ static void v_PanSlideRight(channel_t *ch)
 
 static void v_Portamento(channel_t *ch)
 {
-	portamento(ch, 0); // the last parameter is actually not used in portamento()
+	portamento(ch, 0);
 }
 
 static void v_dummy(channel_t *ch)
@@ -1188,7 +1222,7 @@ static void extraFinePitchSlide(channel_t *ch, uint8_t param)
 	const uint8_t slideType = param >> 4;
 	param &= 0x0F;
 
-	if (slideType == 1) // slide up
+	if (slideType == 1)
 	{
 		if (param == 0)
 			param = ch->efPitchSlideUpSpeed;
@@ -1204,7 +1238,7 @@ static void extraFinePitchSlide(channel_t *ch, uint8_t param)
 		ch->outPeriod = ch->realPeriod = newPeriod;
 		ch->status |= CF_UPDATE_PERIOD;
 	}
-	else if (slideType == 2) // slide down
+	else if (slideType == 2)
 	{
 		if (param == 0)
 			param = ch->efPitchSlideDownSpeed;
@@ -1214,7 +1248,7 @@ static void extraFinePitchSlide(channel_t *ch, uint8_t param)
 		uint16_t newPeriod = ch->realPeriod;
 
 		newPeriod += param;
-		if ((int16_t)newPeriod >= 32000) // FT2 bug, should've been unsigned comparison
+		if ((int16_t)newPeriod >= 32000)
 			newPeriod = 32000-1;
 
 		ch->outPeriod = ch->realPeriod = newPeriod;
@@ -1222,7 +1256,7 @@ static void extraFinePitchSlide(channel_t *ch, uint8_t param)
 	}
 }
 
-// "param" is never used (needed for efx jumptable structure)
+
 static void doMultiNoteRetrig(channel_t *ch, uint8_t param)
 {
 	uint8_t cnt = ch->noteRetrigCounter + 1;
@@ -1244,7 +1278,7 @@ static void doMultiNoteRetrig(channel_t *ch, uint8_t param)
 		case 0x5: vol -= 16; break;
 		case 0x6: vol = (vol >> 1) + (vol >> 3) + (vol >> 4); break;
 		case 0x7: vol >>= 1; break;
-		case 0x8: break; // does not change the volume
+		case 0x8: break;
 		case 0x9: vol += 1; break;
 		case 0xA: vol += 2; break;
 		case 0xB: vol += 4; break;
@@ -1291,22 +1325,22 @@ static void multiNoteRetrig(channel_t *ch, uint8_t param, uint8_t volumeColumnDa
 	ch->noteRetrigVol = tmpParam;
 
 	if (volumeColumnData == 0)
-		doMultiNoteRetrig(ch, 0); // the second parameter is never used (needed for efx jumptable structure)
+		doMultiNoteRetrig(ch, 0);
 }
 
 static void handleEffects_TickZero(channel_t *ch)
 {
-	// volume column effects
 
-	// FT2 quirk: this one is changed by vol column effects, then used for a Rxy (multiNoteRetrig) check
+
+
 	uint8_t newVolCol = ch->volColumnVol;
 
 	VJumpTab_TickZero[ch->volColumnVol >> 4](ch, &newVolCol);
 
-	// normal effects
+
 	const uint8_t param = ch->efxData;
 	if (ch->efx == 0 && param == 0)
-		return; // no effect
+		return;
 
 	     if (ch->efx ==  8) setPan(ch, param);
 	else if (ch->efx == 12) setVol(ch, param);
@@ -1356,7 +1390,7 @@ static void getNewNote(channel_t *ch, const note_t *p)
 
 	if (ch->efx == 0)
 	{
-		if (ch->efxData > 0) // we have an arpeggio running, set period back
+		if (ch->efxData > 0)
 		{
 			ch->outPeriod = ch->realPeriod;
 			ch->status |= CF_UPDATE_PERIOD;
@@ -1364,7 +1398,7 @@ static void getNewNote(channel_t *ch, const note_t *p)
 	}
 	else
 	{
-		// if we have a vibrato on previous row (ch) that ends at current row (p), set period back
+
 		if ((ch->efx == 4 || ch->efx == 6) && (p->efx != 4 && p->efx != 6))
 		{
 			ch->outPeriod = ch->realPeriod;
@@ -1376,13 +1410,13 @@ static void getNewNote(channel_t *ch, const note_t *p)
 	ch->efxData = p->efxData;
 	ch->copyOfInstrAndNote = (p->instr << 8) | p->note;
 
-	if (ch->channelOff) // channel is muted, only handle certain effects
+	if (ch->channelOff)
 	{
 		handleMoreEffects_TickZero(ch);
 		return;
 	}
 
-	// this "inst" variable is used for later if-checks...
+
 	uint8_t inst = p->instr;
 	if (inst > 0)
 	{
@@ -1393,12 +1427,12 @@ static void getNewNote(channel_t *ch, const note_t *p)
 	}
 
 	if (p->efx == 0x0E && p->efxData >= 0xD1 && p->efxData <= 0xDF)
-		return; // we have a note delay (ED1..EDF)
+		return;
 
-	// only handle effects here while no E90 (retrigger note w/ parameter zero)
+
 	if (p->efx != 0x0E || p->efxData != 0x90)
 	{
-		if ((ch->volColumnVol & 0xF0) == 0xF0) // gxx
+		if ((ch->volColumnVol & 0xF0) == 0xF0)
 		{
 			const uint8_t param = ch->volColumnVol & 0x0F;
 			if (param > 0)
@@ -1409,7 +1443,7 @@ static void getNewNote(channel_t *ch, const note_t *p)
 			return;
 		}
 
-		if (p->efx == 3 || p->efx == 5) // 3xx or 5xx
+		if (p->efx == 3 || p->efx == 5)
 		{
 			if (p->efx != 5 && p->efxData != 0)
 				ch->portamentoSpeed = p->efxData * 4;
@@ -1419,7 +1453,7 @@ static void getNewNote(channel_t *ch, const note_t *p)
 			return;
 		}
 
-		if (p->efx == 0x14 && p->efxData == 0) // K00 (KeyOff - only handle tick 0 here)
+		if (p->efx == 0x14 && p->efxData == 0)
 		{
 			keyOff(ch);
 
@@ -1468,10 +1502,10 @@ void updateVolPanAutoVib(channel_t *ch)
 	instr_t *ins = ch->instrPtr;
 	ASSERT(ins != NULL);
 
-	// *** FADEOUT ON KEY OFF ***
+
 	if (ch->keyOff)
 	{
-		if (ch->fadeoutSpeed > ch->fadeoutVol) // ch->fadeoutVol-ch->fadeoutSpeed < 0?
+		if (ch->fadeoutSpeed > ch->fadeoutVol)
 		{
 			ch->fadeoutVol = 0;
 			ch->fadeoutSpeed = 0;
@@ -1481,14 +1515,14 @@ void updateVolPanAutoVib(channel_t *ch)
 			ch->fadeoutVol -= ch->fadeoutSpeed;
 		}
 
-		ch->status |= CS_UPDATE_VOL; // always update volume, even if fadeout has reached 0
+		ch->status |= CS_UPDATE_VOL;
 	}
 	
-	// handle volumes
+
 
 	if (!ch->mute)
 	{
-		// *** VOLUME ENVELOPE ***
+
 		envVal = 0;
 		if (ins->volEnvFlags & ENV_ENABLED)
 		{
@@ -1568,11 +1602,11 @@ void updateVolPanAutoVib(channel_t *ch)
 				ch->volEnvValue += ch->volEnvDelta;
 				envVal = ch->volEnvValue;
 
-				// FT2 tests the upper byte here (unsigned test!)
+
 				const uint8_t envHiByte = (uint8_t)(envVal >> 8);
 				if (envHiByte > 64)
 				{
-					if (envHiByte <= 160) // 160 unsigned is -64 signed
+					if (envHiByte <= 160)
 						envVal = 64*256;
 					else
 						envVal = 0;
@@ -1581,28 +1615,28 @@ void updateVolPanAutoVib(channel_t *ch)
 				}
 			}
 
-			// FT2 shifts envVal to the right by 8 here, but we prefer to keep all the bits :)
 
-			// calculate in single-precision float instead of bit-reduced integer arithmetics
+
+
 
 			float fEnvVal = (uint16_t)envVal * (1.0f / (64.0f * 256.f));
-			if (fEnvVal > 1.0f) // can happen when we don't shift envVal to the right by 8 first
+			if (fEnvVal > 1.0f)
 				fEnvVal = 1.0f;
 
 			const int32_t vol = song.globalVolume * ch->outVol * ch->fadeoutVol;
 			fVol = vol * (1.0f / (64.0f * 64.0f * 32768.0f));
 			fVol *= fEnvVal;
 
-			ch->status |= CS_UPDATE_VOL; // update mixer vol every tick when vol envelope is enabled
+			ch->status |= CS_UPDATE_VOL;
 		}
 		else
 		{
-			// calculate in single-precision float instead of bit-reduced integer arithmetics
+
 			const int32_t vol = song.globalVolume * ch->outVol * ch->fadeoutVol;
 			fVol = vol * (1.0f / (64.0f * 64.0f * 32768.0f));
 		}
 
-		// FT2 doesn't clamp the volume, but let's do it just in case
+
 		if (fVol > 1.0f)
 			fVol = 1.0f;
 
@@ -1610,11 +1644,11 @@ void updateVolPanAutoVib(channel_t *ch)
 	}
 	else
 	{
-		// instrument muted, zero out volume
+
 		ch->fFinalVol = 0.0f;
 	}
 
-	// *** PANNING ENVELOPE ***
+
 
 	envVal = 0;
 	if (ins->panEnvFlags & ENV_ENABLED)
@@ -1696,11 +1730,11 @@ void updateVolPanAutoVib(channel_t *ch)
 			ch->panEnvValue += ch->panEnvDelta;
 			envVal = ch->panEnvValue;
 
-			// FT2 tests the upper byte here (unsigned test!)
+
 			const uint8_t envHiByte = (uint8_t)(envVal >> 8);
 			if (envHiByte > 64)
 			{
-				if (envHiByte <= 160) // 160 unsigned is -64 signed
+				if (envHiByte <= 160)
 					envVal = 64*256;
 				else
 					envVal = 0;
@@ -1715,18 +1749,18 @@ void updateVolPanAutoVib(channel_t *ch)
 		panMul += 128;
 		panMul <<= 3;
 
-		envVal -= 32*256; // center pan env. value (0*256..64*256 -> -32*256..32*256)
+		envVal -= 32*256;
 		const int8_t panAdd = (int8_t)((envVal * panMul) >> 16);
 
 		ch->finalPan = (uint8_t)(ch->outPan + panAdd);
-		ch->status |= CS_UPDATE_PAN; // update pan every tick because pan envelope is enabled
+		ch->status |= CS_UPDATE_PAN;
 	}
 	else
 	{
 		ch->finalPan = ch->outPan;
 	}
 
-	// *** AUTO VIBRATO ***
+
 #ifdef HAS_MIDI
 	if (ch->midiVibDepth > 0 || ins->autoVibDepth > 0)
 #else
@@ -1756,7 +1790,7 @@ void updateVolPanAutoVib(channel_t *ch)
 		}
 
 #ifdef HAS_MIDI
-		// non-FT2 hack to make modulation wheel work when auto vibrato rate is zero
+
 		if (ch->midiVibDepth > 0 && ins->autoVibRate == 0)
 			ins->autoVibRate = 0x20;
 
@@ -1765,19 +1799,19 @@ void updateVolPanAutoVib(channel_t *ch)
 		ch->autoVibPos += ins->autoVibRate;
 
 		int16_t autoVibVal;
-		     if (ins->autoVibType == 1) // square
+		     if (ins->autoVibType == 1)
 			autoVibVal = (ch->autoVibPos > 127) ? 64 : -64;
-		else if (ins->autoVibType == 2) // ramp up
+		else if (ins->autoVibType == 2)
 			autoVibVal = (((ch->autoVibPos >> 1) + 64) & 127) - 64;
-		else if (ins->autoVibType == 3) // ramp down
+		else if (ins->autoVibType == 3)
 			autoVibVal = ((-(ch->autoVibPos >> 1) + 64) & 127) - 64;
-		else // sine
+		else
 			autoVibVal = autoVibSineTab[ch->autoVibPos];
 
 		autoVibVal = (autoVibVal * (int16_t)autoVibAmp) >> (6+8);
 
 		uint16_t tmpPeriod = ch->outPeriod + autoVibVal;
-		if (tmpPeriod >= 32000) // unsigned comparison!
+		if (tmpPeriod >= 32000)
 			tmpPeriod = 0;
 
 #ifdef HAS_MIDI
@@ -1802,16 +1836,16 @@ void updateVolPanAutoVib(channel_t *ch)
 	}
 }
 
-// for arpeggio and portamento (semitone-slide mode)
+
 static uint16_t period2NotePeriod(uint16_t period, uint8_t outputNoteOffset, channel_t *ch)
 {
 	int32_t tmpPeriod;
 
 	const int32_t fineTune = ((int8_t)ch->finetune >> 3) + 16;
 
-	/* FT2 bug, should've been 10*12*16. Notes above B-7 (95) will have issues.
-	** You can only achieve such high notes by having a high relative note setting.
-	*/
+
+
+
 	int32_t hiPeriod = 8*12*16;
 
 	int32_t loPeriod = 0;
@@ -1822,7 +1856,7 @@ static uint16_t period2NotePeriod(uint16_t period, uint8_t outputNoteOffset, cha
 
 		int32_t lookUp = tmpPeriod - 8;
 		if (lookUp < 0)
-			lookUp = 0; // safety fix (C-0 w/ f.tune <= -65). This seems to result in 0 in FT2 (TODO: verify)
+			lookUp = 0;
 
 		if (period >= note2PeriodLUT[lookUp])
 			hiPeriod = (tmpPeriod - fineTune) & ~15;
@@ -1831,7 +1865,7 @@ static uint16_t period2NotePeriod(uint16_t period, uint8_t outputNoteOffset, cha
 	}
 
 	tmpPeriod = loPeriod + fineTune + (outputNoteOffset << 4);
-	if (tmpPeriod >= (8*12*16+15)-1) // FT2 bug, should've been 10*12*16+16 (also notice the +2 difference)
+	if (tmpPeriod >= (8*12*16+15)-1)
 		tmpPeriod = (8*12*16+16)-1;
 
 	return note2PeriodLUT[tmpPeriod];
@@ -1843,10 +1877,10 @@ static void doVibrato(channel_t *ch)
 
 	switch (ch->vibTremCtrl & 3)
 	{
-		// 0: sine
+
 		case 0: tmpVib = vibratoTab[tmpVib]; break;
 
-		// 1: ramp
+
 		case 1:
 		{
 			tmpVib <<= 3;
@@ -1855,11 +1889,11 @@ static void doVibrato(channel_t *ch)
 		}
 		break;
 
-		// 2/3: square
+
 		default: tmpVib = 255; break;
 	}
 
-	tmpVib = (tmpVib * ch->vibratoDepth) >> 5; // logical shift (unsigned calc.), not arithmetic shift
+	tmpVib = (tmpVib * ch->vibratoDepth) >> 5;
 
 	if ((int8_t)ch->vibratoPos < 0)
 		ch->outPeriod = ch->realPeriod - tmpVib;
@@ -1884,7 +1918,7 @@ static void arpeggio(channel_t *ch, uint8_t param)
 		if (tick == 1)
 			noteOffset = param >> 4;
 		else
-			noteOffset = param & 0x0F; // tick 2
+			noteOffset = param & 0x0F;
 
 		ch->outPeriod = period2NotePeriod(ch->realPeriod, noteOffset, ch);
 	}
@@ -1915,7 +1949,7 @@ static void pitchSlideDown(channel_t *ch, uint8_t param)
 	ch->pitchSlideDownSpeed = param;
 
 	ch->realPeriod += param * 4;
-	if ((int16_t)ch->realPeriod >= 32000) // FT2 bug, should've been unsigned comparison
+	if ((int16_t)ch->realPeriod >= 32000)
 		ch->realPeriod = 32000-1;
 
 	ch->outPeriod = ch->realPeriod;
@@ -1974,7 +2008,7 @@ static void vibrato(channel_t *ch, uint8_t param)
 
 static void portamentoPlusVolSlide(channel_t *ch, uint8_t param)
 {
-	portamento(ch, 0); // the last parameter is actually not used in portamento()
+	portamento(ch, 0);
 	volSlide(ch, param);
 
 	(void)param;
@@ -2006,22 +2040,22 @@ static void tremolo(channel_t *ch, uint8_t param)
 	uint8_t tmpTrem = (ch->tremoloPos >> 2) & 0x1F;
 	switch ((ch->vibTremCtrl >> 4) & 3)
 	{
-		// 0: sine
+
 		case 0: tmpTrem = vibratoTab[tmpTrem]; break;
 
-		// 1: ramp
+
 		case 1:
 		{
 			tmpTrem <<= 3;
-			if ((int8_t)ch->vibratoPos < 0) // FT2 bug, should've been ch->tremoloPos
+			if ((int8_t)ch->vibratoPos < 0)
 				tmpTrem = ~tmpTrem;
 		}
 		break;
 
-		// 2/3: square
+
 		default: tmpTrem = 255; break;
 	}
-	tmpTrem = (tmpTrem * ch->tremoloDepth) >> 6; // logical shift (unsigned calc.), not arithmetic shift
+	tmpTrem = (tmpTrem * ch->tremoloDepth) >> 6;
 
 	if ((int8_t)ch->tremoloPos < 0)
 	{
@@ -2094,7 +2128,7 @@ static void globalVolSlide(channel_t *ch, uint8_t param)
 
 	song.globalVolume = newVol;
 	
-	// update all voice volumes
+
 
 	channel_t *c = channel;
 	for (int32_t i = 0; i < song.numChannels; i++, c++)
@@ -2166,7 +2200,7 @@ static void tremor(channel_t *ch, uint8_t param)
 
 static void retrigNote(channel_t *ch, uint8_t param)
 {
-	if (param == 0) // E9x with a param of zero is handled in getNewNote()
+	if (param == 0)
 		return;
 
 	if ((song.speed-song.tick) % param == 0)
@@ -2212,22 +2246,22 @@ static void noteDelay(channel_t *ch, uint8_t param)
 
 static const efxRoutine EJumpTab_TickNonZero[16] =
 {
-	dummy,      // 0
-	dummy,      // 1
-	dummy,      // 2
-	dummy,      // 3
-	dummy,      // 4
-	dummy,      // 5
-	dummy,      // 6
-	dummy,      // 7
-	dummy,      // 8
-	retrigNote, // 9
-	dummy,      // A
-	dummy,      // B
-	noteCut,    // C
-	noteDelay,  // D
-	dummy,      // E
-	dummy       // F
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	retrigNote,
+	dummy,
+	dummy,
+	noteCut,
+	noteDelay,
+	dummy,
+	dummy
 };
 
 static void E_Effects_TickNonZero(channel_t *ch, uint8_t param)
@@ -2237,55 +2271,55 @@ static void E_Effects_TickNonZero(channel_t *ch, uint8_t param)
 
 static const efxRoutine JumpTab_TickNonZero[36] =
 {
-	arpeggio,               // 0
-	pitchSlideUp,           // 1
-	pitchSlideDown,         // 2
-	portamento,             // 3
-	vibrato,                // 4
-	portamentoPlusVolSlide, // 5
-	vibratoPlusVolSlide,    // 6
-	tremolo,                // 7
-	dummy,                  // 8
-	dummy,                  // 9
-	volSlide,               // A
-	dummy,                  // B
-	dummy,                  // C
-	dummy,                  // D
-	E_Effects_TickNonZero,  // E
-	dummy,                  // F
-	dummy,                  // G
-	globalVolSlide,         // H
-	dummy,                  // I
-	dummy,                  // J
-	keyOffCmd,              // K
-	dummy,                  // L
-	dummy,                  // M
-	dummy,                  // N
-	dummy,                  // O
-	panningSlide,           // P
-	dummy,                  // Q
-	doMultiNoteRetrig,      // R
-	dummy,                  // S
-	tremor,                 // T
-	dummy,                  // U
-	dummy,                  // V
-	dummy,                  // W
-	dummy,                  // X
-	dummy,                  // Y
-	dummy                   // Z
+	arpeggio,
+	pitchSlideUp,
+	pitchSlideDown,
+	portamento,
+	vibrato,
+	portamentoPlusVolSlide,
+	vibratoPlusVolSlide,
+	tremolo,
+	dummy,
+	dummy,
+	volSlide,
+	dummy,
+	dummy,
+	dummy,
+	E_Effects_TickNonZero,
+	dummy,
+	dummy,
+	globalVolSlide,
+	dummy,
+	dummy,
+	keyOffCmd,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	panningSlide,
+	dummy,
+	doMultiNoteRetrig,
+	dummy,
+	tremor,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy,
+	dummy
 };
 
 static void handleEffects_TickNonZero(channel_t *ch)
 {
 	if (ch->channelOff)
-		return; // muted
+		return;
 
-	// volume column effects
+
 	VJumpTab_TickNonZero[ch->volColumnVol >> 4](ch);
 
-	// normal effects
+
 	if ((ch->efx == 0 && ch->efxData == 0) || ch->efx > 35)
-		return; // no effect
+		return;
 
 	JumpTab_TickNonZero[ch->efx](ch, ch->efxData);
 }
@@ -2340,29 +2374,29 @@ static void getNextPos(void)
 			song.currNumRows = patternNumRows[song.pattNum & 0xFF];
 		}
 
-		/*
-		** Because of a bug in FT2, pattern loop commands will manipulate
-		** the row the next pattern will begin at (should be 0).
-		** However, this can overflow the number of rows (length) for that
-		** pattern and cause out-of-bounds reads. Set to row 0 in this case.
-		*/
+
+
+
+
+
+
 		if (song.row >= song.currNumRows)
 			song.row = 0;
 	}
 }
 
-void pauseMusic(void) // stops reading pattern data
+void pauseMusic(void)
 {
 	musicPaused = true;
 	while (replayerBusy);
 }
 
-void resumeMusic(void) // starts reading pattern data
+void resumeMusic(void)
 {
 	musicPaused = false;
 }
 
-void tickReplayer(void) // periodically called from audio callback
+void tickReplayer(void)
 {
 	channel_t *ch;
 
@@ -2375,8 +2409,8 @@ void tickReplayer(void) // periodically called from audio callback
 		return;
 	}
 
-	// for song playback counter (hh:mm:ss)
-	if (song.BPM >= MIN_BPM && song.BPM <= MAX_BPM) // just in case
+
+	if (song.BPM >= MIN_BPM && song.BPM <= MAX_BPM)
 	{
 		song.playbackSecondsFrac += songTickDuration52fp[song.BPM-MIN_BPM];
 		if (song.playbackSecondsFrac >= 1ULL << 52)
@@ -2393,16 +2427,16 @@ void tickReplayer(void) // periodically called from audio callback
 		tickZero = true;
 	}
 
-	song.curReplayerTick = (uint8_t)song.tick; // for audio/video syncing (and recording)
+	song.curReplayerTick = (uint8_t)song.tick;
 
 	const bool readNewNote = tickZero && (song.pattDelTime2 == 0);
 	if (readNewNote)
 	{
-		// set audio/video syncing variables
+
 		song.curReplayerRow = (uint8_t)song.row;
 		song.curReplayerPattNum = (uint8_t)song.pattNum;
 		song.curReplayerSongPos = (uint8_t)song.songPos;
-		// ----------------------------------------------
+
 
 		const note_t *p = nilPatternLine;
 		if (pattern[song.pattNum] != NULL)
@@ -2465,7 +2499,7 @@ void setSongPos(int16_t songPos, int16_t row, bool resetTick)
 		ASSERT(song.pattNum < MAX_PATTERNS);
 		song.currNumRows = patternNumRows[song.pattNum];
 
-		checkMarkLimits(); // non-FT2 safety
+		checkMarkLimits();
 	}
 
 	if (row > -1)
@@ -2475,7 +2509,7 @@ void setSongPos(int16_t songPos, int16_t row, bool resetTick)
 			song.row = song.currNumRows-1;
 	}
 
-	// if not playing, update local position variables
+
 	if (!songPlaying)
 	{
 		if (row > -1)
@@ -2529,7 +2563,7 @@ void delta2Samp(int8_t *p, int32_t length, uint8_t smpFlags)
 				p16L[i] = (int16_t)((olds16L + olds16R) >> 1);
 			}
 		}
-		else // 8-bit
+		else
 		{
 			int8_t *p8L = (int8_t *)p;
 			int8_t *p8R = (int8_t *)p + length;
@@ -2551,7 +2585,7 @@ void delta2Samp(int8_t *p, int32_t length, uint8_t smpFlags)
 			}
 		}
 	}
-	else // mono (normal sample)
+	else
 	{
 		if (sample16Bit)
 		{
@@ -2565,7 +2599,7 @@ void delta2Samp(int8_t *p, int32_t length, uint8_t smpFlags)
 				olds16L = news16;
 			}
 		}
-		else // 8-bit
+		else
 		{
 			int8_t *p8 = (int8_t *)p;
 
@@ -2594,7 +2628,7 @@ void samp2Delta(int8_t *p, int32_t length, uint8_t smpFlags)
 			newS16 = oldS16;
 		}
 	}
-	else // 8-bit
+	else
 	{
 		int8_t *p8 = (int8_t *)p;
 
@@ -2610,8 +2644,8 @@ void samp2Delta(int8_t *p, int32_t length, uint8_t smpFlags)
 
 bool allocateInstr(int16_t insNum)
 {
-	if (instr[insNum] != NULL)
-		return false; // already allocated
+	if (replayerInstruments[insNum] != NULL)
+		return false;
 
 	instr_t *p = (instr_t *)malloc(sizeof (instr_t));
 	if (p == NULL)
@@ -2631,7 +2665,7 @@ bool allocateInstr(int16_t insNum)
 	if (audioWasntLocked)
 		lockAudio();
 
-	instr[insNum] = p;
+	replayerInstruments[insNum] = p;
 
 	if (audioWasntLocked)
 		unlockAudio();
@@ -2641,34 +2675,34 @@ bool allocateInstr(int16_t insNum)
 
 void freeInstr(int32_t insNum)
 {
-	if (instr[insNum] == NULL)
-		return; // not allocated
+	if (replayerInstruments[insNum] == NULL)
+		return;
 
-	pauseAudio(); // channel instrument pointers are now cleared
+	pauseAudio();
 
-	sample_t *s = instr[insNum]->smp;
-	for (int32_t i = 0; i < MAX_SMP_PER_INST; i++, s++) // free sample data
+	sample_t *s = replayerInstruments[insNum]->smp;
+	for (int32_t i = 0; i < MAX_SMP_PER_INST; i++, s++)
 		freeSmpData(s);
 
-	free(instr[insNum]);
-	instr[insNum] = NULL;
+	free(replayerInstruments[insNum]);
+	replayerInstruments[insNum] = NULL;
 	
 	resumeAudio();
 }
 
 void freeAllInstr(void)
 {
-	pauseAudio(); // channel instrument pointers are now cleared
+	pauseAudio();
 	for (int32_t i = 1; i <= MAX_INST; i++)
 	{
-		if (instr[i] != NULL)
+		if (replayerInstruments[i] != NULL)
 		{
-			sample_t *s = instr[i]->smp;
-			for (int32_t j = 0; j < MAX_SMP_PER_INST; j++, s++) // free sample data
+			sample_t *s = replayerInstruments[i]->smp;
+			for (int32_t j = 0; j < MAX_SMP_PER_INST; j++, s++)
 				freeSmpData(s);
 
-			free(instr[i]);
-			instr[i] = NULL;
+			free(replayerInstruments[i]);
+			replayerInstruments[i] = NULL;
 		}
 	}
 	resumeAudio();
@@ -2676,12 +2710,12 @@ void freeAllInstr(void)
 
 void freeSample(int16_t insNum, int16_t smpNum)
 {
-	if (instr[insNum] == NULL)
-		return; // instrument not allocated
+	if (replayerInstruments[insNum] == NULL)
+		return;
 
-	pauseAudio(); // voice sample pointers are now cleared
+	pauseAudio();
 
-	sample_t *s = &instr[insNum]->smp[smpNum];
+	sample_t *s = &replayerInstruments[insNum]->smp[smpNum];
 	freeSmpData(s);
 
 	memset(s, 0, sizeof (sample_t));
@@ -2833,7 +2867,7 @@ void updateChanNums(void)
 		cursor.ch = ui.channelOffset+ui.numChannelsShown - 1;
 }
 
-void conv8BitSample(int8_t *p, int32_t length, bool stereo) // changes sample sign
+void conv8BitSample(int8_t *p, int32_t length, bool stereo)
 {
 	if (stereo)
 	{
@@ -2855,7 +2889,7 @@ void conv8BitSample(int8_t *p, int32_t length, bool stereo) // changes sample si
 	}
 }
 
-void conv16BitSample(int8_t *p, int32_t length, bool stereo) // changes sample sign
+void conv16BitSample(int8_t *p, int32_t length, bool stereo)
 {
 	int16_t *p16_1 = (int16_t *)p;
 
@@ -2884,24 +2918,24 @@ void closeReplayer(void)
 	freeAllInstr();
 	freeAllPatterns();
 
-	// free reserved instruments
 
-	if (instr[0] != NULL)
+
+	if (replayerInstruments[0] != NULL)
 	{
-		free(instr[0]);
-		instr[0] = NULL;
+		free(replayerInstruments[0]);
+		replayerInstruments[0] = NULL;
 	}
 
-	if (instr[130] != NULL)
+	if (replayerInstruments[130] != NULL)
 	{
-		free(instr[130]);
-		instr[130] = NULL;
+		free(replayerInstruments[130]);
+		replayerInstruments[130] = NULL;
 	}
 
-	if (instr[131] != NULL)
+	if (replayerInstruments[131] != NULL)
 	{
-		free(instr[131]);
-		instr[131] = NULL;
+		free(replayerInstruments[131]);
+		replayerInstruments[131] = NULL;
 	}
 	
 	freeWindowedSincTables();
@@ -2921,7 +2955,7 @@ bool setupReplayer(void)
 	playMode = PLAYMODE_IDLE;
 	songPlaying = false;
 
-	// unmute all channels (must be done before resetChannels() call)
+
 	for (int32_t i = 0; i < MAX_CHANNELS; i++)
 		editor.channelMuted[i] = false;
 
@@ -2937,40 +2971,38 @@ bool setupReplayer(void)
 
 	calcPanningTable();
 
-	setSongPos(0, 0, RESET_SONG_TICK); // important!
+	setSongPos(0, 0, RESET_SONG_TICK);
 
 	if (!allocateInstr(0))
 	{
 		showErrorMsgBox("Not enough memory!");
 		return false;
 	}
-	instr[0]->smp[0].volume = 0;
+	replayerInstruments[0]->smp[0].volume = 0;
 
 	if (!allocateInstr(130))
 	{
 		showErrorMsgBox("Not enough memory!");
 		return false;
 	}
-	memset(instr[130], 0, sizeof (instr_t));
+	memset(replayerInstruments[130], 0, sizeof (instr_t));
 
-	if (!allocateInstr(131)) // Instr. Ed. display instrument for unallocated/empty instruments
+	if (!allocateInstr(131))
 	{
 		showErrorMsgBox("Not enough memory!");
 		return false;
 	}
 
-	memset(instr[131], 0, sizeof (instr_t));
+	memset(replayerInstruments[131], 0, sizeof (instr_t));
 	for (int32_t i = 0; i < 16; i++)
-		instr[131]->smp[i].panning = 128;
+		replayerInstruments[131]->smp[i].panning = 128;
 
-	editor.tmpPattern = 65535; // pattern editor update/redraw kludge
+	editor.tmpPattern = 65535;
 	return true;
 }
 
-void startPlaying(int8_t mode, int16_t row)
+static void startPlayingState(int8_t mode, int16_t row)
 {
-	lockMixerCallback();
-
 	ASSERT(mode != PLAYMODE_IDLE && mode != PLAYMODE_EDIT);
 	if (mode == PLAYMODE_PATT || mode == PLAYMODE_RECPATT)
 		setSongPos(-1, row, RESET_SONG_TICK);
@@ -2983,18 +3015,36 @@ void startPlaying(int8_t mode, int16_t row)
 	resetReplayerState();
 	resetPlaybackTime();
 
-	// non-FT2 fix: If song speed was 0, set it back to initial speed on play
+
 	if (song.speed == 0)
 		song.speed = song.initialSpeed;
 
-	// zero tick sample counter so that it will instantly initiate a tick
-	audio.tickSampleCounterFrac = audio.tickSampleCounter = 0;
 
+	audio.tickSampleCounterFrac = audio.tickSampleCounter = 0;
+}
+
+void startPlaying(int8_t mode, int16_t row)
+{
+	lockMixerCallback();
+	startPlayingState(mode, row);
 	unlockMixerCallback();
 
 	ui.updatePosSections = true;
 	ui.updatePatternEditor = true;
 }
+
+#ifdef HYPERXMPLAYER_STANDALONE
+void startPlayingLocked(int8_t mode, int16_t row)
+{
+	ASSERT(audio.locked);
+	audio.resetSyncTickTimeFlag = true;
+	stopVoices();
+	startPlayingState(mode, row);
+	stopVoices();
+	ui.updatePosSections = true;
+	ui.updatePatternEditor = true;
+}
+#endif
 
 void stopPlaying(void)
 {
@@ -3004,7 +3054,7 @@ void stopPlaying(void)
 
 	if (config.killNotesOnStopPlay)
 	{
-		// safely kills all voices
+
 		lockMixerCallback();
 		unlockMixerCallback();
 	}
@@ -3014,7 +3064,7 @@ void stopPlaying(void)
 			playTone(i, 0, NOTE_OFF, -1, 0, 0);
 	}
 
-	// if song was playing, update local row (fixes certain glitches)
+
 	if (songWasPlaying)
 		editor.row = song.row;
 
@@ -3025,7 +3075,7 @@ void stopPlaying(void)
 
 	memset(editor.keyOnTab, 0, sizeof (editor.keyOnTab));
 
-	// kludge to prevent UI from being out of sync with replayer vars on stop
+
 	song.songPos = editor.songPos;
 	song.row = editor.row;
 	song.pattNum = editor.editPattern;
@@ -3033,23 +3083,23 @@ void stopPlaying(void)
 	ui.updatePosSections = true;
 	ui.updatePatternEditor = true;
 
-	// certain non-FT2 fixes
+
 	song.tick = editor.tick = 1;
 	song.globalVolume = editor.globalVolume = 64;
 	ui.drawGlobVolFlag = true;
 }
 
-// from keyboard/smp. ed.
+
 void playTone(uint8_t chNum, uint8_t insNum, uint8_t note, int8_t vol, uint16_t midiVibDepth, uint16_t midiPitch)
 {
-	instr_t *ins = instr[insNum];
+	instr_t *ins = replayerInstruments[insNum];
 	if (ins == NULL)
 		return;
 
 	ASSERT(chNum < MAX_CHANNELS && insNum <= MAX_INST && note <= NOTE_OFF);
 	channel_t *ch = &channel[chNum];
 
-	// FT2 bugfix: don't play note if certain requirements are not met
+
 	if (note != NOTE_OFF)
 	{
 		if (note == 0 || note > 96)
@@ -3061,7 +3111,7 @@ void playTone(uint8_t chNum, uint8_t insNum, uint8_t note, int8_t vol, uint16_t 
 		if (s->dataPtr == NULL || s->length == 0 || finalNote <= 0 || finalNote >= 12*10)
 			return;
 	}
-	// -------------------
+
 
 	lockAudio();
 
@@ -3082,7 +3132,7 @@ void playTone(uint8_t chNum, uint8_t insNum, uint8_t note, int8_t vol, uint16_t 
 		resetVolumes(ch);
 		triggerInstrument(ch);
 
-		if (vol != -1) // if jamming note keys, vol -1 = use sample's volume
+		if (vol != -1)
 		{
 			ch->realVol = vol;
 			ch->outVol = vol;
@@ -3098,13 +3148,13 @@ void playTone(uint8_t chNum, uint8_t insNum, uint8_t note, int8_t vol, uint16_t 
 	unlockAudio();
 }
 
-// smp. ed.
+
 void playSample(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uint16_t midiVibDepth, uint16_t midiPitch)
 {
-	if (instr[insNum] == NULL)
+	if (replayerInstruments[insNum] == NULL)
 		return;
 
-	// for sampling playback line in Smp. Ed.
+
 	lastChInstr[chNum].instrNum = 255;
 	lastChInstr[chNum].smpNum = 255;
 	editor.curPlayInstr = 255;
@@ -3113,9 +3163,9 @@ void playSample(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uin
 	ASSERT(chNum < MAX_CHANNELS && insNum <= MAX_INST && smpNum < MAX_SMP_PER_INST && note <= NOTE_OFF);
 	channel_t *ch = &channel[chNum];
 
-	memcpy(&instr[130]->smp[0], &instr[insNum]->smp[smpNum], sizeof (sample_t));
+	memcpy(&replayerInstruments[130]->smp[0], &replayerInstruments[insNum]->smp[smpNum], sizeof (sample_t));
 
-	uint8_t vol = instr[insNum]->smp[smpNum].volume;
+	uint8_t vol = replayerInstruments[insNum]->smp[smpNum].volume;
 	
 	lockAudio();
 
@@ -3142,20 +3192,20 @@ void playSample(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uin
 
 	unlockAudio();
 
-	while (ch->status & CS_TRIGGER_VOICE); // wait for voice to trigger in mixer
+	while (ch->status & CS_TRIGGER_VOICE);
 
-	// for sampling playback line in Smp. Ed.
+
 	editor.curPlayInstr = editor.curInstr;
 	editor.curPlaySmp = editor.curSmp;
 }
 
-// smp. ed.
+
 void playRange(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uint16_t midiVibDepth, uint16_t midiPitch, int32_t smpOffset, int32_t length)
 {
-	if (instr[insNum] == NULL)
+	if (replayerInstruments[insNum] == NULL)
 		return;
 
-	// for sampling playback line in Smp. Ed.
+
 	lastChInstr[chNum].instrNum = 255;
 	lastChInstr[chNum].smpNum = 255;
 	editor.curPlayInstr = 255;
@@ -3164,18 +3214,18 @@ void playRange(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uint
 	ASSERT(chNum < MAX_CHANNELS && insNum <= MAX_INST && smpNum < MAX_SMP_PER_INST && note <= NOTE_OFF);
 
 	channel_t *ch = &channel[chNum];
-	sample_t *s = &instr[130]->smp[0];
+	sample_t *s = &replayerInstruments[130]->smp[0];
 
-	memcpy(s, &instr[insNum]->smp[smpNum], sizeof (sample_t));
+	memcpy(s, &replayerInstruments[insNum]->smp[smpNum], sizeof (sample_t));
 
-	uint8_t vol = instr[insNum]->smp[smpNum].volume;
+	uint8_t vol = replayerInstruments[insNum]->smp[smpNum].volume;
 
 	lockAudio();
 
 	s->length = smpOffset + length;
 	s->loopStart = 0;
 	s->loopLength = 0;
-	DISABLE_LOOP(s->flags); // disable loop on sample #129 (placeholder)
+	DISABLE_LOOP(s->flags);
 
 	int32_t samplePlayOffset = smpOffset;
 
@@ -3205,9 +3255,9 @@ void playRange(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uint
 
 	unlockAudio();
 
-	while (ch->status & CS_TRIGGER_VOICE); // wait for voice to trigger in mixer
+	while (ch->status & CS_TRIGGER_VOICE);
 
-	// for sampling playback line in Smp. Ed.
+
 	editor.curPlayInstr = editor.curInstr;
 	editor.curPlaySmp = editor.curSmp;
 }
@@ -3229,7 +3279,7 @@ void stopVoices(void)
 		ch->smpNum = 0;
 		ch->smpPtr = NULL;
 		ch->instrNum = 0;
-		ch->instrPtr = instr[0]; // important: set instrument pointer to instr 0 (placeholder instrument)
+		ch->instrPtr = replayerInstruments[0];
 		ch->status = CS_UPDATE_VOL;
 		ch->realVol = ch->outVol = ch->oldVol = 0;
 		ch->fFinalVol = 0.0f;
@@ -3237,19 +3287,19 @@ void stopVoices(void)
 		ch->vibratoDepth = 0;
 		ch->midiVibDepth = 0;
 		ch->midiPitch = 0;
-		ch->portamentoDirection = 0; // FT2 bugfix: fixes weird portamento behavior
+		ch->portamentoDirection = 0;
 
 		stopVoice(i);
 	}
 
-	// for sampling playback line in Smp. Ed.
+
 	editor.curPlayInstr = 255;
 	editor.curPlaySmp = 255;
 
 	stopAllScopes();
 	resetAudioDither();
 
-	// wait for scope thread to finish, making sure pointers aren't illegal
+
 	while (editor.scopeThreadBusy);
 
 	if (audioWasntLocked)
@@ -3258,10 +3308,10 @@ void stopVoices(void)
 
 void setNewSongPos(int32_t pos)
 {
-	resetReplayerState(); // FT2 bugfix
+	resetReplayerState();
 	setSongPos((int16_t)pos, 0, RESET_SONG_TICK);
 
-	// FT2 fix: if song speed was 0, set it back to initial speed
+
 	if (song.speed == 0)
 		song.speed = song.initialSpeed;
 }
@@ -3389,8 +3439,8 @@ void pbRecPtn(void)
 void setSyncedReplayerVars(void)
 {
 #ifdef HYPERXMPLAYER_STANDALONE
-	/* HyperXMPlayer publishes bounded playback snapshots at the Win32 audio
-	** boundary instead of consuming the original SDL/video sync queues. */
+
+
 	return;
 #else
 	uint8_t scopeUpdateStatus[MAX_CHANNELS];
@@ -3402,13 +3452,13 @@ void setSyncedReplayerVars(void)
 
 	uint64_t frameTime64 = SDL_GetPerformanceCounter();
 
-	// handle channel sync queue
+
 
 	while (chQueueClearing);
 	while (chQueueReadSize() > 0)
 	{
 		if (frameTime64 < getChQueueTimestamp())
-			break; // we have no more stuff to render for now
+			break;
 
 		chSyncEntry = chQueuePeek();
 		if (chSyncEntry == NULL)
@@ -3421,19 +3471,19 @@ void setSyncedReplayerVars(void)
 			break;
 	}
 
-	/* Extra validation because of possible issues when the buffer is full
-	** and positions are being reset, which is not entirely thread safe.
-	*/
+
+
+
 	if (chSyncEntry != NULL && chSyncEntry->timestamp == 0)
 		chSyncEntry = NULL;
 
-	// handle pattern sync queue
+
 
 	while (pattQueueClearing);
 	while (pattQueueReadSize() > 0)
 	{
 		if (frameTime64 < getPattQueueTimestamp())
-			break; // we have no more stuff to render for now
+			break;
 
 		pattSyncEntry = pattQueuePeek();
 		if (pattSyncEntry == NULL)
@@ -3443,13 +3493,13 @@ void setSyncedReplayerVars(void)
 			break;
 	}
 
-	/* Extra validation because of possible issues when the buffer is full
-	** and positions are being reset, which is not entirely thread safe.
-	*/
+
+
+
 	if (pattSyncEntry != NULL && pattSyncEntry->timestamp == 0)
 		pattSyncEntry = NULL;
 
-	// do actual updates
+
 
 	if (chSyncEntry != NULL)
 	{
@@ -3460,7 +3510,7 @@ void setSyncedReplayerVars(void)
 	if (!songPlaying || pattSyncEntry == NULL)
 		return;
 
-	// we have a new tick
+
 
 	editor.tick = pattSyncEntry->tick;
 
@@ -3488,15 +3538,15 @@ void setSyncedReplayerVars(void)
 		ui.drawPosEdFlag = true;
 	}
 
-	// somewhat of a kludge...
+
 	if (editor.tmpPattern != pattSyncEntry->pattNum || editor.row != pattSyncEntry->row)
 	{
-		// set pattern number
+
 		editor.editPattern = editor.tmpPattern = pattSyncEntry->pattNum;
 		checkMarkLimits();
 		ui.drawPattNumLenFlag = true;
 
-		// set row
+
 		editor.row = (uint8_t)pattSyncEntry->row;
 		ui.updatePatternEditor = true;
 	}

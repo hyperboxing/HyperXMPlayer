@@ -139,14 +139,44 @@ syncedChannel_t channels[MAX_CHANNELS];
 uint64_t timestamp;
 } chSyncData_t;
 
-extern audio_t audio;
-extern editor_t editor;
-extern ui_t ui;
-extern cursor_t cursor;
-extern config_t config;
-extern hpcFreq_t hpcFreq;
-extern lastChInstr_t lastChInstr[MAX_CHANNELS];
-extern voice_t voice[MAX_CHANNELS * 2];
+typedef struct HxFt2State
+{
+audio_t audio;
+editor_t editor;
+ui_t ui;
+cursor_t cursor;
+config_t config;
+hpcFreq_t hpcFreq;
+lastChInstr_t lastChInstr[MAX_CHANNELS];
+voice_t voice[MAX_CHANNELS * 2];
+
+int8_t playMode;
+bool songPlaying, audioPaused, musicPaused;
+volatile bool replayerBusy;
+const uint16_t *note2PeriodLUT;
+int16_t patternNumRows[MAX_PATTERNS];
+channel_t channel[MAX_CHANNELS];
+song_t song;
+instr_t *instr[MAX_INST + 4];
+note_t *pattern[MAX_PATTERNS];
+
+uint32_t logTab[4 * 12 * 16], frequencyMulFactor, frequencyDivFactor;
+uint64_t songTickDuration52fp[(MAX_BPM - MIN_BPM) + 1];
+double dDeltaMul, dScopeDeltaMul, dScopeDrawDeltaMul;
+bool bxxOverflow;
+} HxFt2State;
+
+extern HxFt2State hx_ft2_playback_state;
+extern _Thread_local HxFt2State *hx_ft2_thread_state;
+
+
+
+static inline HxFt2State *hx_ft2_current_state(void)
+{
+return hx_ft2_thread_state != NULL ? hx_ft2_thread_state : &hx_ft2_playback_state;
+}
+
+#define HX_FT2 (*hx_ft2_current_state())
 
 extern const uint8_t arpeggioTab[32];
 extern const int8_t autoVibSineTab[256];
@@ -192,5 +222,6 @@ void silenceMixRoutine(voice_t *v, int32_t numSamples);
 void killPatternIfUnused(uint16_t pattNum);
 void freeSmpData(sample_t *s);
 void resetReplayerState(void);
+void startPlayingLocked(int8_t mode, int16_t row);
 
 #endif

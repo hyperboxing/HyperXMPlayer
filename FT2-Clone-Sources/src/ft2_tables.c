@@ -3,33 +3,33 @@
 #ifdef HYPERXMPLAYER_STANDALONE
 #include "../../hx_ft2_adapter.h"
 #else
-#include "ft2_palette.h" // pal16 typedef
-#include "ft2_pattern_ed.h" // pattCoord_t/pattCoord2_t/pattCoordsMouse_t/markCoord_t typedef
-#include "ft2_header.h" // MAX_CHANNELS
-#include "ft2_config.h" // CONFIG_FILE_SIZE
+#include "ft2_palette.h"
+#include "ft2_pattern_ed.h"
+#include "ft2_header.h"
+#include "ft2_config.h"
 #include "ft2_bmp.h"
 #endif
 
-/* ----------------------------------------------------------------------- */
-/*                             REPLAYER TABLES                             */
-/* ----------------------------------------------------------------------- */
 
-// Formula (supposed to be):
-//  for (i = 0 to 31) x = i % 3
-//
+
+
+
+
+
+
 const uint8_t arpeggioTab[32] =
 {
 	0,1,2,0,1,2,0,1,2,0,1,2,0,1,2,0,
 	
-	/* This table is too short in FT2. The following are overflown bytes from
-	** FT2's binary (confirmed to be the same on FT2.08 and FT2.09).
-	*/
+
+
+
 	0x00,0x18,0x31,0x4A,0x61,0x78,0x8D,0xA1,0xB4,0xC5,0xD4,0xE0,0xEB,0xF4,0xFA,0xFD
 };
 
-// Formula:
-//  for (i = 0 to 255) x = round[64 * sin(-i * 2 * PI / 256)]
-//
+
+
+
 const int8_t autoVibSineTab[256] =
 {
 	  0,  -2,  -3,  -5,  -6,  -8,  -9, -11, -12, -14, -16, -17, -19, -20, -22, -23,
@@ -50,19 +50,19 @@ const int8_t autoVibSineTab[256] =
 	 24,  23,  22,  20,  19,  17,  16,  14,  12,  11,   9,   8,   6,   5,   3,   2
 };
 
-// Formula:
-//  for (i = 0 to 31) x = floor[255 * sin(i * PI / 32)]
-//
-const uint8_t vibratoTab[32] = // for normal vibrato/tremolo
+
+
+
+const uint8_t vibratoTab[32] =
 {
 	  0, 24, 49, 74, 97,120,141,161,180,197,212,224,235,244,250,253,
 	255,253,250,244,235,224,212,197,180,161,141,120, 97, 74, 49, 24
 };
 
-// Formula:
-//  for (i = 0 to 1935) x = (1936 - i) * 4
-//
-const uint16_t linearPeriodLUT[1936] = // bit-exact to FT2 table
+
+
+
+const uint16_t linearPeriodLUT[1936] =
 {
 	7744, 7740, 7736, 7732, 7728, 7724, 7720, 7716, 7712, 7708, 7704, 7700, 7696, 7692, 7688, 7684,
 	7680, 7676, 7672, 7668, 7664, 7660, 7656, 7652, 7648, 7644, 7640, 7636, 7632, 7628, 7624, 7620,
@@ -187,10 +187,10 @@ const uint16_t linearPeriodLUT[1936] = // bit-exact to FT2 table
 	  64,   60,   56,   52,   48,   44,   40,   36,   32,   28,   24,   20,   16,   12,    8,    4
 };
 
-// The original formula is over-engineered and buggy. A simpler (and more accurate) formula would be:
-//  for (i = 0 to 1935) x = round[(1712*4*16) / 2^((368+i) / (12*16))]
-//
-const uint16_t amigaPeriodLUT[1936] = // bit-exact to FT2 table
+
+
+
+const uint16_t amigaPeriodLUT[1936] =
 {
 	29024, 28912, 28800, 28704, 28608, 28496, 28384, 28288, 28192, 28096, 28000, 27888, 27776, 27680, 27584, 27488,
 	27392, 27296, 27200, 27104, 27008, 26912, 26816, 26720, 26624, 26528, 26432, 26336, 26240, 26144, 26048, 25952,
@@ -313,7 +313,7 @@ const uint16_t amigaPeriodLUT[1936] = // bit-exact to FT2 table
 	   32,    32,    32,    31,    31,    31,    31,    31,    31,    31,    31,    30,    30,    30,    30,    30,
 	   30,    30,    30,    30,    30,    29,    29,    29,    29,    29,    29,    29,    29,    29,    29,
 
-	   // these last values are wrong (but identical to FT2) because of a bug in how FT2 calculates this table
+
 	   22, 16, 8, 0, 16, 32, 24, 16, 8, 0, 16, 32, 24, 16, 8, 0, 0
 };
 
@@ -325,7 +325,7 @@ const uint16_t ptPeriods[3 * 12] =
 	214,202,190,180,170,160,151,143,135,127,120,113
 };
 
-const uint16_t modPeriods[8 * 12] = // used for .MOD loading/saving
+const uint16_t modPeriods[8 * 12] =
 {
 	6848, 6464, 6096, 5760, 5424, 5120, 4832, 4560, 4304, 4064, 3840, 3624,
 	3424, 3232, 3048, 2880, 2712, 2560, 2416, 2280, 2152, 2032, 1920, 1812,
@@ -337,9 +337,9 @@ const uint16_t modPeriods[8 * 12] = // used for .MOD loading/saving
 	  53,   50,   47,   45,   42,   40,   37,   35,   33,   31,   30,   28
 };
 
-/* ----------------------------------------------------------------------- */
-/*                               GUI TABLES                                */
-/* ----------------------------------------------------------------------- */
+
+
+
 
 const char *dec2StrTab[100] =
 {
@@ -372,7 +372,7 @@ const char *dec3StrTab[256] =
 	"240","241","242","243","244","245","246","247","248","249","250","251","252","253","254","255"
 };
 
-const uint8_t font1Widths[128] = // normal font
+const uint8_t font1Widths[128] =
 {
 	8,8,4,6,7,6,7,6,6,6,6,6,6,6,8,8,
 	6,9,8,8,7,7,7,7,7,8,7,7,8,8,8,8,
@@ -384,7 +384,7 @@ const uint8_t font1Widths[128] = // normal font
 	7,7,5,7,5,7,8,9,8,7,7,8,2,6,7,1
 };
 
-const uint8_t font2Widths[128] = // big font
+const uint8_t font2Widths[128] =
 {
 	16,16,16,16,14,16,14,16,16,16,16,16,16,16,16,16,
 	16,16,16,16,14,16,16,16,16,16,16,16,16,16,16,16,
@@ -396,7 +396,7 @@ const uint8_t font2Widths[128] = // big font
 	14,14,13,14,12,14,14,17,16,14,16,16,16,16,16,16
 };
 
-pal16 palTable[12][16] = // FT2 palettes (18-bit VGA RGB, 16 color palette)
+pal16 palTable[12][16] =
 {
 	{
 		{0, 0, 0},{30, 38, 63},{0, 0, 17},{63, 63, 63},
@@ -446,7 +446,7 @@ pal16 palTable[12][16] = // FT2 palettes (18-bit VGA RGB, 16 color palette)
 		{11, 6, 8},{63, 38, 50},{15, 15, 15},{63, 63, 63},
 		{63, 63, 63},{63, 63, 63},{63, 63, 63},{63, 63, 63}
 	},
-	{ // "Space Pigs" -> new "Dark mode"
+	{
 		{0, 0, 0},{31, 36, 42},{6, 6, 9},{47, 50, 54},
 		{11, 12, 13},{55, 55, 56},{32, 32, 33},{0, 0, 0},
 		{3, 4, 4},{22, 24, 26},{15, 15, 15},{50, 50, 52},
@@ -477,41 +477,41 @@ const int8_t maxVisibleChans2[4] = { 4, 6, 8, 12 };
 
 const uint16_t chanWidths[6] = { 141, 141, 93, 69, 45, 45 };
 
-// for pattern marking
+
 const pattCoordsMouse_t pattCoordMouseTable[2][2][2] =
 {
-	/*
-	struct organization:
-	   upperRowsY, midRowY, lowerRowsY, numUpperRows
-	*/
 
-	// no pattern stretch
+
+
+
+
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 177, 281, 293, 13 }, //   normal pattern editor
-			{  73, 225, 237, 19 }, // extended pattern editor
+			{ 177, 281, 293, 13 },
+			{  73, 225, 237, 19 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{ 177, 274, 286, 12 }, //   normal pattern editor
-			{  73, 225, 237, 19 }, // extended pattern editor
+			{ 177, 274, 286, 12 },
+			{  73, 225, 237, 19 },
 		}
 	},
 
-	// pattern stretch
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 176, 275, 286,  9 }, //   normal pattern editor
-			{  75, 229, 240, 14 }, // extended pattern editor
+			{ 176, 275, 286,  9 },
+			{  75, 229, 240, 14 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{ 175, 274, 283,  9 }, //   normal pattern editor
-			{  73, 277, 238, 14 }, // extended pattern editor
+			{ 175, 274, 283,  9 },
+			{  73, 277, 238, 14 },
 		},
 	}
 };
@@ -572,150 +572,150 @@ const uint8_t hex2Dec[256] =
 	80,81,82,83,84,85
 };
 
-// for actual pattern data drawing
+
 const pattCoord_t pattCoordTable[2][2][2] =
 {
-	/*
-	struct organization:
-	   upperRowsY, lowerRowsY, upperRowsTextY, midRowTextY, lowerRowsTextY, numUpperRows, numLowerRows
-	*/
 
-	// no pattern stretch
+
+
+
+
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 176, 292, 177, 283, 293, 13, 13 }, // normal pattern editor
-			{  71, 236,  73, 227, 237, 19, 20 }, // extended pattern editor
+			{ 176, 292, 177, 283, 293, 13, 13 },
+			{  71, 236,  73, 227, 237, 19, 20 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{ 176, 285, 177, 276, 286, 12, 12 }, // normal pattern editor
-			{  71, 236,  73, 227, 237, 19, 18 }, // extended pattern editor
+			{ 176, 285, 177, 276, 286, 12, 12 },
+			{  71, 236,  73, 227, 237, 19, 18 },
 		}
 	},
 
-	// pattern stretch
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 177, 286, 178, 277, 288,  9, 10 }, // normal pattern editor
-			{  71, 240,  77, 231, 242, 14, 14 }, // extended pattern editor
+			{ 177, 286, 178, 277, 288,  9, 10 },
+			{  71, 240,  77, 231, 242, 14, 14 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{  176, 285, 177, 276, 286,  9,  9 }, // normal pattern editor
-			{   71, 238,  75, 229, 240, 14, 13 }, // extended pattern editor
+			{  176, 285, 177, 276, 286,  9,  9 },
+			{   71, 238,  75, 229, 240, 14, 13 },
 		},
 	}
 };
 
-// for framework drawing
+
 const pattCoord2_t pattCoord2Table[2][2][2] =
 {
-	/*
-	struct organization:
-	   upperRowsY, lowerRowsY, upperRowsH, lowerRowsH
-	*/
 
-	// no pattern stretch
+
+
+
+
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 175, 291, 107, 107 }, //   normal pattern editor
-			{  70, 235, 156, 163 }, // extended pattern editor
+			{ 175, 291, 107, 107 },
+			{  70, 235, 156, 163 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{ 175, 284, 100, 100 }, //   normal pattern editor
-			{  70, 235, 156, 149 }, // extended pattern editor
+			{ 175, 284, 100, 100 },
+			{  70, 235, 156, 149 },
 		}
 	},
 
-	// pattern stretch
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 175, 285, 101, 113 }, //   normal pattern editor
-			{  70, 239, 160, 159 }, // extended pattern editor
+			{ 175, 285, 101, 113 },
+			{  70, 239, 160, 159 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{ 175, 284, 100, 100 }, //   normal pattern editor
-			{  70, 237, 158, 148 }, // extended pattern editor
+			{ 175, 284, 100, 100 },
+			{  70, 237, 158, 148 },
 		},
 	}
 };
 
 const markCoord_t markCoordTable[2][2][2] =
 {
-	/*
-	struct organization:
-	   upperRowsY, midRowY, lowerRowsY
-	*/
 
-	// no pattern stretch
+
+
+
+
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 177, 281, 293 }, //   normal pattern editor
-			{  73, 225, 237 }, // extended pattern editor
+			{ 177, 281, 293 },
+			{  73, 225, 237 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{ 177, 274, 286 }, //   normal pattern editor
-			{  73, 225, 237 }, // extended pattern editor
+			{ 177, 274, 286 },
+			{  73, 225, 237 },
 		}
 	},
 
-	// pattern stretch
+
 	{
-		// no pattern channel scroll
+
 		{
-			{ 176, 275, 286 }, //   normal pattern editor
-			{  75, 229, 240 }, // extended pattern editor
+			{ 176, 275, 286 },
+			{  75, 229, 240 },
 		},
 
-		// pattern channel scroll
+
 		{
-			{ 175, 274, 284 }, //   normal pattern editor
-			{  73, 227, 238 }, // extended pattern editor
+			{ 175, 274, 284 },
+			{  73, 227, 238 },
 		},
 	}
 };
 
 const uint8_t pattCursorXTab[2 * 4 * 8] =
 {
-	// no volume column shown
-	32, 88, 104, 0, 0, 120, 136, 152, //  4 columns visible
-	32, 80,  88, 0, 0,  96, 104, 112, //  6 columns visible
-	32, 56,  64, 0, 0,  72,  80,  88, //  8 columns visible
-	32, 52,  56, 0, 0,  60,  64,  68, // 12 columns visible
 
-	// volume column shown
-	32, 96, 104, 120, 128, 144, 152, 160, //  4 columns visible
-	32, 56,  64,  80,  88,  96, 104, 112, //  6 columns visible
-	32, 60,  64,  72,  76,  84,  88,  92, //  8 columns visible
-	32, 60,  64,  72,  76,  84,  88,  92, // 12 columns visible
+	32, 88, 104, 0, 0, 120, 136, 152,
+	32, 80,  88, 0, 0,  96, 104, 112,
+	32, 56,  64, 0, 0,  72,  80,  88,
+	32, 52,  56, 0, 0,  60,  64,  68,
+
+
+	32, 96, 104, 120, 128, 144, 152, 160,
+	32, 56,  64,  80,  88,  96, 104, 112,
+	32, 60,  64,  72,  76,  84,  88,  92,
+	32, 60,  64,  72,  76,  84,  88,  92,
 };
 
 const uint8_t pattCursorWTab[2 * 4 * 8] =
 {
-	// no volume column shown
-	48, 16, 16, 0, 0, 16, 16, 16, //  4 columns visible
-	48,  8,  8, 0, 0,  8,  8,  8, //  6 columns visible
-	24,  8,  8, 0, 0,  8,  8,  8, //  8 columns visible
-	16,  4,  4, 0, 0,  4,  4,  4, // 12 columns visible
 
-	// volume column shown
-	48,  8,  8,  8,  8,  8,  8,  8, //  4 columns visible
-	24,  8,  8,  8,  8,  8,  8,  8, //  6 columns visible
-	24,  4,  4,  4,  4,  4,  4,  4, //  8 columns visible
-	24,  4,  4,  4,  4,  4,  4,  4  // 12 columns visible
+	48, 16, 16, 0, 0, 16, 16, 16,
+	48,  8,  8, 0, 0,  8,  8,  8,
+	24,  8,  8, 0, 0,  8,  8,  8,
+	16,  4,  4, 0, 0,  4,  4,  4,
+
+
+	48,  8,  8,  8,  8,  8,  8,  8,
+	24,  8,  8,  8,  8,  8,  8,  8,
+	24,  4,  4,  4,  4,  4,  4,  4,
+	24,  4,  4,  4,  4,  4,  4,  4
 };
 
 const SDL_Keycode key2VolTab[16] = 
@@ -761,29 +761,29 @@ const uint16_t scopeMuteBMP_Offs[16] =
 
 const uint16_t scopeLenTab[16][32] =
 {
-	/*  2 ch */ {285,285},
-	/*  4 ch */ {141,141,141,141},
-	/*  6 ch */ {93,93,93,93,93,93},
-	/*  8 ch */ {69,69,69,69,69,69,69,69},
-	/* 10 ch */ {55,55,55,54,54,55,55,55,54,54},
-	/* 12 ch */ {45,45,45,45,45,45,45,45,45,45,45,45},
-	/* 14 ch */ {39,38,38,38,38,38,38,39,38,38,38,38,38,38},
-	/* 16 ch */ {33,33,33,33,33,33,33,33,33,33,33,33,33,33,33,33},
-	/* 18 ch */ {29,29,29,29,29,29,29,29,29,29,29,29,29,29,29,29,29,29},
-	/* 20 ch */ {26,26,26,26,26,26,26,26,25,25,26,26,26,26,26,26,26,26,25,25},
-	/* 22 ch */ {24,24,23,23,23,23,23,23,23,23,23,24,24,23,23,23,23,23,23,23,23,23},
-	/* 24 ch */ {21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21},
-	/* 26 ch */ {20,20,19,19,19,19,19,19,19,19,19,19,19,20,20,19,19,19,19,19,19,19,19,19,19,19},
-	/* 28 ch */ {18,18,18,18,18,18,18,18,17,17,17,17,17,17,18,18,18,18,18,18,18,18,17,17,17,17,17,17},
-	/* 30 ch */ {17,17,17,16,16,16,16,16,16,16,16,16,16,16,16,17,17,17,16,16,16,16,16,16,16,16,16,16,16,16},
-	/* 32 ch */ {15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15}
+	{285,285},
+	{141,141,141,141},
+	{93,93,93,93,93,93},
+	{69,69,69,69,69,69,69,69},
+	{55,55,55,54,54,55,55,55,54,54},
+	{45,45,45,45,45,45,45,45,45,45,45,45},
+	{39,38,38,38,38,38,38,39,38,38,38,38,38,38},
+	{33,33,33,33,33,33,33,33,33,33,33,33,33,33,33,33},
+	{29,29,29,29,29,29,29,29,29,29,29,29,29,29,29,29,29,29},
+	{26,26,26,26,26,26,26,26,25,25,26,26,26,26,26,26,26,26,25,25},
+	{24,24,23,23,23,23,23,23,23,23,23,24,24,23,23,23,23,23,23,23,23,23},
+	{21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21,21},
+	{20,20,19,19,19,19,19,19,19,19,19,19,19,20,20,19,19,19,19,19,19,19,19,19,19,19},
+	{18,18,18,18,18,18,18,18,17,17,17,17,17,17,18,18,18,18,18,18,18,18,17,17,17,17,17,17},
+	{17,17,17,16,16,16,16,16,16,16,16,16,16,16,16,17,17,17,16,16,16,16,16,16,16,16,16,16,16,16},
+	{15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15}
 };
 
-/* ----------------------------------------------------------------------- */
-/*                              CONFIG TABLE                               */
-/* ----------------------------------------------------------------------- */
 
-// default FT2 clone FT2.CFG (unencrypted)
+
+
+
+
 const uint8_t defConfigData[CONFIG_FILE_SIZE] =
 {
 	0x46,0x61,0x73,0x74,0x54,0x72,0x61,0x63,0x6B,0x65,0x72,0x20,0x32,0x2E,0x30,0x20,0x63,0x6F,0x6E,0x66,

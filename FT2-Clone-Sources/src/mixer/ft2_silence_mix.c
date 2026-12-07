@@ -6,11 +6,11 @@
 #include "../ft2_audio.h"
 #endif
 
-// used for the audio channel mixer when voice volume is zero
+
 
 void silenceMixRoutine(voice_t *v, int32_t numSamples)
 {
-	const uint64_t samplesToMix = (uint64_t)v->delta * (uint32_t)numSamples; // fixed-point
+	const uint64_t samplesToMix = (uint64_t)v->delta * (uint32_t)numSamples;
 
 	const uint32_t samples = (uint32_t)(samplesToMix >> MIXER_FRAC_BITS);
 	const uint64_t samplesFrac = (samplesToMix & MIXER_FRAC_MASK) + v->positionFrac;
@@ -18,18 +18,18 @@ void silenceMixRoutine(voice_t *v, int32_t numSamples)
 	uint32_t position = v->position + samples + (uint32_t)(samplesFrac >> MIXER_FRAC_BITS);
 	uint64_t positionFrac = samplesFrac & MIXER_FRAC_MASK;
 
-	if (position < (uint32_t)v->sampleEnd) // we haven't reached the sample's end yet
+	if (position < (uint32_t)v->sampleEnd)
 	{
 		v->positionFrac = positionFrac;
 		v->position = position;
 		return;
 	}
 
-	// end of sample (or loop) reached
+
 
 	if (v->loopType == LOOP_DISABLED)
 	{
-		v->active = false; // shut down voice
+		v->active = false;
 		return;
 	}
 
@@ -40,11 +40,11 @@ void silenceMixRoutine(voice_t *v, int32_t numSamples)
 		else
 			position = v->loopStart;
 	}
-	else // pingpong loop
+	else
 	{
 		if (v->loopLength >= 2)
 		{
-			// wrap as forward loop (position is inverted if sampling backwards, when needed)
+
 
 			const uint32_t overflow = position - v->sampleEnd;
 			const uint32_t cycles = overflow / v->loopLength;

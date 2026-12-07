@@ -13,6 +13,11 @@
 <img width="1920" height="1080" alt="2026-08-07 17_25_16" src="https://github.com/user-attachments/assets/839eaddb-45d6-42c1-bf93-5e65e470dcf0" />
 <img width="1920" height="1080" alt="2026-08-07 17_24_39" src="https://github.com/user-attachments/assets/ebf6e0cd-d2c5-49d4-939b-4606527d2a57" />
 
+  ## Download
+
+  Download `HyperXMPlayer-Windows-x64.zip` from the [latest release](https://github.com/hyperboxing/HyperXMPlayer/releases/latest).
+  Extract the ZIP and keep `ffmpeg.exe` beside `HyperXMPlayer.exe` for MP4 export.
+
   ## Demoparty and competition use
 
   HyperXMPlayer provides a clear fullscreen presentation suitable for projection or capture during an XM competition.
@@ -55,7 +60,8 @@
   - Fullscreen presentation
   - DPI-aware native Windows rendering
   - Local operation without telemetry or network features
-  - No external runtime dependencies
+  - Automatic volume normalization with peak headroom
+  - Offline MP4 export at 1920 ? 1080 and 30 FPS with synchronized tracker visuals
 
   ## Player-only design
 
@@ -68,7 +74,6 @@
   - Modify instruments or samples
   - Record notes
   - Save or rewrite XM files
-  - Convert modules into other formats
   - Modify loaded competition entries
 
   This makes it suitable for safely reviewing and presenting original XM files without changing their contents.

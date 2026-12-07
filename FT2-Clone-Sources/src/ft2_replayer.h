@@ -7,23 +7,23 @@
 
 enum
 {
-	// for setSongPos()
+
 	DONT_RESET_SONG_TICK = false,
 	RESET_SONG_TICK = true,
 
-	// channel/voice status flags
+
 	CS_UPDATE_VOL = 1,
 	CF_UPDATE_PERIOD = 2,
 	CS_TRIGGER_VOICE = 4,
 	CS_UPDATE_PAN = 8,
-	CS_USE_QUICK_VOLRAMP = 16, // use 5ms vol. ramp instead of the duration of a tick
+	CS_USE_QUICK_VOLRAMP = 16,
 
-	// sample loop type
+
 	LOOP_DISABLED = 0,
 	LOOP_FORWARD = 1,
 	LOOP_PINGPONG = 2,
 
-	// tracker playback modes
+
 	PLAYMODE_IDLE = 0,
 	PLAYMODE_EDIT = 1,
 	PLAYMODE_SONG = 2,
@@ -31,7 +31,7 @@ enum
 	PLAYMODE_RECSONG = 4,
 	PLAYMODE_RECPATT = 5,
 
-	// note cursor positions
+
 	CURSOR_NOTE = 0,
 	CURSOR_INST1 = 1,
 	CURSOR_INST2 = 2,
@@ -44,7 +44,7 @@ enum
 
 #define FT2_REF_AUDIO_RATE 44000
 
-// do not touch these!
+
 #define MIN_BPM 32
 #define MAX_BPM 255
 #define MAX_SPEED 31
@@ -66,14 +66,14 @@ enum
 #define FT2_QUICK_VOLRAMP_MILLISECONDS 5
 #define PROG_NAME_STR "Fasttracker II clone"
 
-enum // sample flags
+enum
 {
 	SAMPLE_16BIT = 16,
 	SAMPLE_STEREO = 32,
-	SAMPLE_ADPCM = 64, // not an existing flag, but used by loader
+	SAMPLE_ADPCM = 64,
 };
 
-enum // envelope flags
+enum
 {
 	ENV_ENABLED = 1,
 	ENV_SUSTAIN = 2,
@@ -86,10 +86,10 @@ enum // envelope flags
 #define FINETUNE_MOD2XM(f) (((uint8_t)(f) & 0x0F) << 4)
 #define FINETUNE_XM2MOD(f) ((uint8_t)(f) >> 4)
 
-/* Some of the following structs MUST be packed!
-** Please do NOT edit these structs unless you
-** absolutely know what you are doing!
-*/
+
+
+
+
 
 #ifdef _MSC_VER
 #pragma pack(push)
@@ -152,7 +152,7 @@ typedef struct xmSmpHdr_t
 	int8_t finetune;
 	uint8_t flags, panning;
 	int8_t relativeNote;
-	uint8_t nameLength; // only handled before saving (ignored under load)
+	uint8_t nameLength;
 	char name[22];
 }
 #ifdef __GNUC__
@@ -186,7 +186,7 @@ __attribute__ ((packed))
 #endif
 xmInsHdr_t;
 
-typedef struct pattNote_t // must be packed!
+typedef struct pattNote_t
 {
 	uint8_t note, instr, vol, efx, efxData;
 }
@@ -195,7 +195,7 @@ __attribute__ ((packed))
 #endif
 note_t;
 
-typedef struct syncedChannel_t // used for audio/video sync queue (pack to save RAM)
+typedef struct syncedChannel_t
 {
 	uint8_t status, pianoNoteNum, smpNum, instrNum, scopeVolume;
 	uint16_t period;
@@ -218,7 +218,7 @@ typedef struct sample_t
 	uint8_t volume, flags, panning;
 	int32_t length, loopStart, loopLength;
 
-	// fix for resampling interpolation taps
+
 	int8_t leftEdgeTapSamples8[MAX_TAPS*2];
 	int16_t leftEdgeTapSamples16[MAX_TAPS*2];
 	int16_t fixedSmp[MAX_TAPS*2];
@@ -236,7 +236,7 @@ typedef struct instr_t
 	uint8_t autoVibType, autoVibSweep, autoVibDepth, autoVibRate;
 	uint16_t fadeout;
 	int16_t volEnvPoints[12][2], panEnvPoints[12][2], midiProgram, midiBend;
-	int16_t numSamples; // used by loader only
+	int16_t numSamples;
 	sample_t smp[16];
 } instr_t;
 
@@ -268,7 +268,7 @@ typedef struct song_t
 {
 	bool pBreakFlag, posJumpFlag, isModified;
 	char name[20+1], instrName[1+MAX_INST][22+1];
-	uint8_t curReplayerTick, curReplayerRow, curReplayerSongPos, curReplayerPattNum; // used for audio/video sync queue
+	uint8_t curReplayerTick, curReplayerRow, curReplayerSongPos, curReplayerPattNum;
 	uint8_t pattDelTime, pattDelTime2, pBreakPos, orders[MAX_ORDERS];
 	int16_t songPos, pattNum, row, currNumRows;
 	uint16_t songLength, songLoopStart, BPM, speed, initialSpeed, globalVolume, tick;
@@ -283,7 +283,7 @@ void setSampleC4Hz(sample_t *s, double dC4Hz);
 
 void setNewSongPos(int32_t pos);
 
-void fixString(char *str, int32_t lastChrPos); // removes leading spaces and 0x1A chars
+void fixString(char *str, int32_t lastChrPos);
 void fixSongName(void);
 void fixInstrAndSampleNames(int16_t insNum);
 
@@ -293,7 +293,7 @@ int64_t period2VoiceDelta(uint32_t period);
 int64_t period2ScopeDelta(uint32_t period);
 int32_t period2ScopeDrawDelta(uint32_t period);
 
-int32_t getPianoKey(int32_t period, int8_t finetune, int8_t relativeNote); // for piano in Instr. Ed.
+int32_t getPianoKey(int32_t period, int8_t finetune, int8_t relativeNote);
 void triggerNote(uint8_t note, uint8_t efx, uint8_t efxData, channel_t *ch);
 void updateVolPanAutoVib(channel_t *ch);
 
@@ -312,23 +312,23 @@ void startPlaying(int8_t mode, int16_t row);
 void stopPlaying(void);
 void stopVoices(void);
 void setSongPos(int16_t songPos, int16_t row, bool resetTick);
-void pauseMusic(void); // stops reading pattern data
-void resumeMusic(void); // starts reading pattern data
+void pauseMusic(void);
+void resumeMusic(void);
 void setSongModifiedFlag(void);
 void removeSongModifiedFlag(void);
 void playTone(uint8_t chNum, uint8_t insNum, uint8_t note, int8_t vol, uint16_t midiVibDepth, uint16_t midiPitch);
 void playSample(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uint16_t midiVibDepth, uint16_t midiPitch);
 void playRange(uint8_t chNum, uint8_t insNum, uint8_t smpNum, uint8_t note, uint16_t midiVibDepth, uint16_t midiPitch, int32_t smpOffset, int32_t length);
 void keyOff(channel_t *ch);
-void conv8BitSample(int8_t *p, int32_t length, bool stereo); // changes sample sign
-void conv16BitSample(int8_t *p, int32_t length, bool stereo); // changes sample sign
+void conv8BitSample(int8_t *p, int32_t length, bool stereo);
+void conv16BitSample(int8_t *p, int32_t length, bool stereo);
 void delta2Samp(int8_t *p, int32_t length, uint8_t smpFlags);
 void samp2Delta(int8_t *p, int32_t length, uint8_t smpFlags);
 void setPatternLen(uint16_t pattNum, int16_t numRows);
 void setLinearPeriods(bool linearPeriodsFlag);
 void resetVolumes(channel_t *ch);
 void triggerInstrument(channel_t *ch);
-void tickReplayer(void); // periodically called from audio callback
+void tickReplayer(void);
 void resetChannels(void);
 bool patternEmpty(uint16_t pattNum);
 int16_t getUsedSamples(int16_t smpNum);
@@ -347,7 +347,8 @@ void pbPlayPtn(void);
 void pbRecSng(void);
 void pbRecPtn(void);
 
-// ft2_replayer.c
+#ifndef HYPERXMPLAYER_STANDALONE
+
 extern int8_t playMode;
 extern bool songPlaying, audioPaused, musicPaused;
 extern volatile bool replayerBusy;
@@ -357,3 +358,4 @@ extern channel_t channel[MAX_CHANNELS];
 extern song_t song;
 extern instr_t *instr[128+4];
 extern note_t *pattern[MAX_PATTERNS];
+#endif
