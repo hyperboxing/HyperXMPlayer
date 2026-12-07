@@ -1,5 +1,6 @@
   HyperXMPlayer is a native Windows player and visualizer for FastTracker II Extended Module (.xm) music. It presents XM
   modules through an FT2-inspired interface designed for modern widescreen displays.
+  
   NOW WITH MP4 EXPORT!
 
   Unlike tracker interfaces that require horizontal scrolling, HyperXMPlayer dynamically arranges every module channel within
